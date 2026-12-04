@@ -20,5 +20,5 @@ export function allowedSubscription(value:unknown):boolean{
 }
 export function errorCode(error:unknown){
   const message=error instanceof Error?error.message:'';
-  return ['chat_forbidden','chat_policy_required','chat_missing','chat_quota','chat_invalid','chat_task_closed','chat_upload','chat_file','chat_push_invalid'].includes(message)?message:'chat_unavailable';
+  return ['chat_forbidden','chat_policy_required','chat_missing','chat_quota','chat_database_quota','chat_invalid','chat_task_closed','chat_upload','chat_file','chat_push_invalid'].includes(message)?message:'chat_unavailable';
 }

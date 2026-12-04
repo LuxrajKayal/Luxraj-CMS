@@ -24,7 +24,7 @@ function ReasonDialog({title,action,close}:{title:string;action(reason:string):P
 function Avatar({person,kind}:{person?:Person;kind?:Room['kind']}){
  const [failed,setFailed]=useState(0);
  useEffect(()=>setFailed(0),[person?.picture,person?.previous_picture]);
- const url=failed===0?person?.picture:failed===1?person?.previous_picture:null;
+ const url=failed===0?(person?.picture||person?.previous_picture):failed===1&&person?.picture!==person?.previous_picture?person?.previous_picture:null;
  const initials=(person?.name??'').trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase();
  return <span className="chat-avatar">{url?<img src={url} alt="" referrerPolicy="no-referrer" onError={()=>setFailed(n=>n+1)}/>:kind==='group'||kind==='announcement'?<Users size={19}/>:initials||<MessageSquare size={19}/>}
  {person?.online&&<i className="chat-online" title="Online"/>}</span>;
@@ -55,9 +55,10 @@ function NotificationSettings({close}:{close():void}){
 }
 function ComposeDialog({kind,people,close,created}:{kind:'direct'|'group'|'announcement';people:Person[];close():void;created(id:string):void}){
  const [query,setQuery]=useState(''),[title,setTitle]=useState(''),[selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [requestId]=useState(()=>crypto.randomUUID());
  const filtered=people.filter(p=>p.name.toLowerCase().includes(query.toLowerCase())||p.role.includes(query.toLowerCase()));
  async function submit(e:FormEvent){e.preventDefault();if(!selected.length)return;setBusy(true);setError('');try{
-  const result=await chatRequest<{roomId:string}>(kind,kind==='direct'?{userId:selected[0]}:{title,members:selected});created(result.roomId);
+  const result=await chatRequest<{roomId:string}>(kind,kind==='direct'?{userId:selected[0]}:{title,members:selected,requestId});created(result.roomId);
  }catch(e){setError(chatError(e));}finally{setBusy(false);}}
  return <ChatDialog title={kind==='direct'?'New conversation':kind==='group'?'Create group':'New announcement'} close={()=>{if(!busy)close();}}>
   <form onSubmit={submit}>
@@ -88,7 +89,7 @@ function AttachFile({room,message}:{room:Room;message:Message}){
 }
 function ConversationInfo({room,people,close,changed}:{room:Room;people:Person[];close():void;changed():void}){
  const status=useChatStatus();const [add,setAdd]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
- const manage=room.kind==='group'&&(status.access?.admin||room.creator===status.user)&&!room.archived;
+ const manage=room.kind==='group'&&(status.access?.admin||(room.creator===status.user&&status.access?.createGroups))&&!room.archived;
  async function act(op:string,params:Record<string,unknown>){setBusy(true);setError('');try{await chatRequest(op,{roomId:room.id,...params});changed();setAdd('');}catch(e){setError(chatError(e));}finally{setBusy(false);}}
  return <ChatDialog title="Conversation details" close={close}><p className="chat-muted">{room.kind==='task'?'Task '+room.task_id:room.kind} · Workplace communication</p>
  <div className="chat-contact-picker">{room.people.map(p=><div className="chat-contact-row" key={p.id}><Avatar person={p}/><span><strong>{p.name}</strong><small>{p.active===false?'Inactive account':p.role.replace('_',' ')}</small></span>{manage&&p.id!==room.creator&&p.id!==status.user&&<button disabled={busy} onClick={()=>void act('group_members',{userId:p.id,remove:true})}>Remove</button>}</div>)}</div>
@@ -106,7 +107,7 @@ function Thread({room,people,back,changed,initialQuery='',embedded=false}:{room:
  const [info,setInfo]=useState(false),[reason,setReason]=useState<{message:Message;admin:boolean}|null>(null),[receipts,setReceipts]=useState<Receipt[]|null>(null),[requests,setRequests]=useState<Deletion[]>([]);
  const [newBelow,setNewBelow]=useState(false),[busy,setBusy]=useState(false);
  const log=useRef<HTMLDivElement>(null),fileInput=useRef<HTMLInputElement>(null),scrollAction=useRef<'bottom'|'preserve'|'none'>('bottom'),previousHeight=useRef(0),previousTop=useRef(0),typingAt=useRef(0),latest=useRef(0),ackAt=useRef(''),visible=useRef(true);
- const readOnly=!room.participating||room.archived||room.kind==='announcement'&&!status.access?.admin;
+ const readOnly=!room.participating||room.archived||room.can_send===false||room.kind==='announcement'&&!status.access?.admin;
  const updateDraft=(patch:Partial<ReturnType<typeof getDraft>>)=>putDraft(key,{...getDraft(key),...patch});
  useEffect(()=>{const listen=(event:Event)=>{if((event as CustomEvent).detail===key)setLocal(getDraft(key));};window.addEventListener('luxraj:chat-draft',listen);return()=>window.removeEventListener('luxraj:chat-draft',listen);},[key]);
  useEffect(()=>{visible.current=true;return()=>{visible.current=false;};},[]);
@@ -195,7 +196,7 @@ function Thread({room,people,back,changed,initialQuery='',embedded=false}:{room:
   </div>
   {newBelow&&<button className="chat-new-below" onClick={()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight;setNewBelow(false);read(messages,true);}}>New messages ↓</button>}
   {typing.length>0&&!readOnly&&<p className="chat-typing">{typing.join(', ')} {typing.length===1?'is':'are'} typing…</p>}
-  {readOnly?<div className="chat-read-only">{room.archived?'Conversation archived. History is retained.':!room.participating?'Join visibly to send as Super Admin.':'Only Super Admin can send announcements.'}</div>:<form className="chat-composer" onSubmit={send}>
+  {readOnly?<div className="chat-read-only">{room.archived?'Conversation archived. History is retained.':!room.participating?'Join visibly to send as Super Admin.':room.kind==='announcement'?'Only Super Admin can send announcements.':'Sending is restricted for this conversation or task assignment. History remains available.'}</div>:<form className="chat-composer" onSubmit={send}>
    {draft.reply&&<div className="chat-draft-chip"><span>Replying to {draft.reply.sender_name}: {draft.reply.body||draft.reply.attachment?.filename||'message'}</span><button type="button" className="chat-icon" aria-label="Cancel reply" onClick={()=>updateDraft({reply:null})}><X size={16}/></button></div>}
    {draft.file&&<div className="chat-draft-chip"><Paperclip size={15}/><span>{draft.file.name} · {sizeLabel(draft.file.size)}</span><button type="button" className="chat-icon" aria-label="Remove selected attachment" onClick={()=>updateDraft({file:null})}><X size={16}/></button></div>}
    <div className="chat-compose-row"><input ref={fileInput} type="file" hidden onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file){if(validFile(file))updateDraft({file});else setNotice('Choose a file between 1 byte and 8 MiB.');}}}/><button type="button" className="chat-icon" disabled={!!draft.pending} aria-label="Attach file, up to 8 MiB" onClick={()=>fileInput.current?.click()}><Paperclip size={21}/></button>
@@ -205,7 +206,7 @@ function Thread({room,people,back,changed,initialQuery='',embedded=false}:{room:
   </form>}
   {info&&<ConversationInfo room={room} people={people} close={()=>setInfo(false)} changed={changed}/>}
   {reason&&<ReasonDialog title={reason.admin?'Remove message as Super Admin':'Request message deletion'} close={()=>setReason(null)} action={async text=>{await chatRequest(reason.admin?'delete':'request_delete',{roomId:room.id,messageId:reason.message.id,reason:text});setNotice(reason.admin?'Message removed.':'Deletion request submitted.');status.refresh();}}/>}
-  {receipts&&<ChatDialog title="Message delivery information" close={()=>setReceipts(null)}>{receipts.length?receipts.map((r,i)=><div key={i} className="chat-setting"><strong>{r.name}</strong><span>{r.read?'Read':r.delivered?'Delivered':'Sent'}</span></div>):<p>No active recipients.</p>}</ChatDialog>}
+  {receipts&&<ChatDialog title="Message delivery information" close={()=>setReceipts(null)}>{receipts.length?receipts.map((r,i)=><div key={i} className="chat-setting"><strong>{r.name}</strong><span>{r.read?'Read':r.delivered?'Delivered':'Sent'}</span></div>):<p>No recipients recorded for this message.</p>}</ChatDialog>}
  </section>;
 }
 

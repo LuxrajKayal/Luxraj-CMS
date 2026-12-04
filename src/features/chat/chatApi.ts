@@ -2,12 +2,12 @@ import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../../core/auth/supabase';
 
 export type Person={id:string;name:string;role:string;picture?:string|null;previous_picture?:string|null;online:boolean;active?:boolean};
-export type Room={id:string;kind:'direct'|'group'|'task'|'announcement';title:string;task_id?:string|null;creator:string;archived:boolean;participating:boolean;muted:boolean;last_body:string;last_at?:string|null;unread:number;people:Person[]};
+export type Room={id:string;kind:'direct'|'group'|'task'|'announcement';title:string;task_id?:string|null;creator:string;archived:boolean;participating:boolean;can_send?:boolean;muted:boolean;last_body:string;last_at?:string|null;unread:number;people:Person[]};
 export type Attachment={id:string;filename:string;mime:string;bytes:number};
 export type Message={id:number;nonce:string;sender:string;sender_name:string;body:string;reply_to?:number|null;created_at:string;deleted_at?:string|null;system:boolean;attachment?:Attachment|null;recipients:number;delivered:number;read:number};
 export type Access={admin:boolean;acknowledged:boolean;createGroups:boolean};
 export type Permission={enabled:boolean;peer:boolean;groups:boolean;createGroups:boolean};
-export type Badge={unread:number;deliveries:{roomId:string;messageId:number}[]};
+export type Badge={unread:number;audibleUnread?:number;deliveries:{roomId:string;messageId:number}[]};
 export type Deletion={id:string;message_id:number;room_id:string;sender_name:string;body:string;reason:string;state:'pending'|'approved'|'rejected';created_at:string;decision_reason?:string};
 export type SearchResult={id:number;room_id:string;body:string;sender_name:string;created_at:string;title:string;kind:Room['kind']};
 export type Storage={quotaMb:number;usedBytes:number};
@@ -17,6 +17,7 @@ const errors:Record<string,string>={
  chat_policy_required:'Acknowledge the workplace communication policy to continue.',
  chat_missing:'This conversation, message or attachment is no longer available.',
  chat_quota:'The chat attachment allocation is full. Contact Super Admin.',
+ chat_database_quota:'The CMS database allocation is full. Contact Super Admin.',
  chat_invalid:'Check the entered details and try again.',
  chat_task_closed:'This task assignment has changed or ended. Its historical discussion is retained.',
  chat_upload:'Attachment upload failed. Retry the same message or discard it.',
@@ -41,7 +42,7 @@ export function roomName(room:Room,actor:string){
  return (others.length?others:room.people).map(p=>p.name).join(' · ')||'Direct conversation';
 }
 export function receiptState(m:Message){return m.recipients>0&&m.read>=m.recipients?'read':m.recipients>0&&m.delivered>=m.recipients?'delivered':'sent';}
-export function sizeLabel(bytes:number){return bytes>=1048576?(bytes/1048576).toFixed(1)+' MiB':Math.max(1,Math.round(bytes/1024))+' KiB';}
+export function sizeLabel(bytes:number){return bytes===0?'0 bytes':bytes>=1048576?(bytes/1048576).toFixed(1)+' MiB':Math.max(1,Math.round(bytes/1024))+' KiB';}
 export function clock(iso:string){return new Date(iso).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
 export function dateLabel(iso:string){return new Date(iso).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric',year:'numeric'});}
 export async function encodeFile(file:File){return new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('chat_file'));reader.onload=()=>resolve(String(reader.result).split(',')[1]??'');reader.readAsDataURL(file);});}

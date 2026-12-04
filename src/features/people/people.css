@@ -8,7 +8,7 @@
 .people-panel label:not(.people-check) { display: grid; gap: .25rem; }
 .people-panel input:not([type='checkbox']), .people-panel select, .people-panel textarea { width: 100%; }
 .people-fields :read-only:not(label):not(select) { background: var(--surface, #f5f8fc); }
-.people-panel button { justify-self: start; }
+.people-panel button:not(.chat-thread button):not(.chat-gate button) { justify-self: start; }
 .people-panel .workspace-actions { margin-block: .45rem; }
 .people-item, .people-picture { border-top: 1px solid var(--border, #d2deec); padding-top: .8rem; margin-top: .8rem; }
 .people-item p { margin: .35rem 0; }
@@ -38,10 +38,10 @@
 .people-subnav button,.people-subnav a {text-align:left;text-decoration:none;background:transparent;border:0;color:#18334f;padding:.6rem .7rem;border-radius:.3rem;font:inherit;cursor:pointer;}
 .people-subnav [aria-current="page"],.people-subnav [aria-pressed="true"] {background:#cbdcf2;font-weight:600;}
 .people-panel {color:#18334f;color-scheme:light;}
-.people-panel input:not([type='checkbox']),.people-panel textarea,.people-panel select,.people-page input,.people-page select {color:#18334f;background:#fff;border:1px solid #b9c9db;border-radius:.35rem;padding:.52rem .6rem;font:inherit;min-width:0;}
+.people-panel input:not([type='checkbox']),.people-panel textarea:not(.chat-thread textarea),.people-panel select,.people-page input,.people-page select {color:#18334f;background:#fff;border:1px solid #b9c9db;border-radius:.35rem;padding:.52rem .6rem;font:inherit;min-width:0;}
 .people-fields input[readonly],.people-fields textarea[readonly] {background:#f0f4f9;color:#18334f;opacity:1;}
-.people-panel button,.people-page button,.member-layout main button {color:#18334f;background:#edf3fb;border:1px solid #b9c9db;border-radius:.35rem;padding:.44rem .7rem;font:inherit;cursor:pointer;}
-.people-panel button:disabled,.people-page button:disabled,.member-layout main button:disabled {opacity:.5;cursor:not-allowed;}
+.people-panel button:not(.chat-thread button):not(.chat-gate button),.people-page button,.member-layout main button:not(.chat-page button):not(.chat-thread button):not(.chat-gate button) {color:#18334f;background:#edf3fb;border:1px solid #b9c9db;border-radius:.35rem;padding:.44rem .7rem;font:inherit;cursor:pointer;}
+.people-panel button:not(.chat-thread button):not(.chat-gate button):disabled,.people-page button:disabled,.member-layout main button:not(.chat-page button):not(.chat-thread button):not(.chat-gate button):disabled {opacity:.5;cursor:not-allowed;}
 .people-panel .people-primary,.people-page .people-primary,.member-layout main .people-primary {background:#2464ae;color:#fff;border-color:#2464ae;}
 .people-panel .people-danger,.people-danger {color:#a51d2d;border-color:#e7b8bf;background:#fff4f5;}
 .people-toolbar,.people-identity,.people-draft {display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;}
@@ -100,7 +100,7 @@
 .people-table .people-avatar{width:2.35rem;height:2.35rem;font-size:.88rem}
 .people-table .people-toolbar{margin:0;gap:.3rem}
 .people-table .people-status{margin:0;white-space:normal}
-.people-inline,.people-panel button,.people-modal button,.people-back,.people-toolbar a{display:inline-flex;align-items:center;gap:.35rem}
+.people-inline,.people-panel button:not(.chat-thread button):not(.chat-gate button),.people-modal button,.people-back,.people-toolbar a{display:inline-flex;align-items:center;gap:.35rem}
 .people-back{justify-self:start;color:#2464ae!important;background:transparent!important;border:0!important}
 .user-detail-header .people-avatar,.profile-hero .people-avatar{width:5rem;height:5rem}
 .user-detail-header .people-tabs{margin-top:1rem}.user-detail-header .people-identity{margin:.35rem 0}

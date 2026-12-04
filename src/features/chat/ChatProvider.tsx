@@ -38,12 +38,12 @@ export function ChatProvider({children}:{children:ReactNode}){
     if(!access.acknowledged){setState(s=>({...s,user,status:'policy',access,unread:0,revision:s.revision+1}));return;}
     const badge=await chatRequest<Badge>('badge',{},controller.signal);
     if(!active)return;
-    if(lastUnread!==undefined&&badge.unread>lastUnread)beep();lastUnread=badge.unread;
+    const audible=badge.audibleUnread??badge.unread;if(lastUnread!==undefined&&audible>lastUnread)beep();lastUnread=audible;
     setState(s=>({...s,user,status:'ready',access,unread:badge.unread,revision:s.revision+1}));
     if(badge.deliveries?.length)void chatRequest('deliver_batch',{items:badge.deliveries}).catch(()=>{});
    }catch(e){
     if(!active)return;const code=e instanceof Error?e.message:'';
-    setState(s=>({...s,user,status:code==='chat_forbidden'?'blocked':s.status==='ready'?'ready':'error',unread:code==='chat_forbidden'?0:s.unread,revision:s.revision+1,connected:false}));
+    setState(s=>({...s,user,status:['chat_forbidden','chat_auth'].includes(code)?'blocked':s.status==='ready'?'ready':'error',unread:['chat_forbidden','chat_auth'].includes(code)?0:s.unread,revision:s.revision+1,connected:false}));
    }finally{inFlight=false;if(active&&again){again=false;void update();}}
   }
   refreshRef.current=()=>void update();

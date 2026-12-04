@@ -11,13 +11,15 @@ export async function enablePush(){
  const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-key.length%4)%4)),c=>c.charCodeAt(0));
  const reg=await navigator.serviceWorker.register(workerUrl(),{scope:import.meta.env.BASE_URL});
  // The service worker must activate before subscribing.
- if(!reg.active)await navigator.serviceWorker.ready;
+ if(!reg.active)await Promise.race([navigator.serviceWorker.ready,new Promise<never>((_,reject)=>window.setTimeout(()=>reject(new Error('Browser notification worker could not activate.')),10000))]);
  const existing=await reg.pushManager.getSubscription();
  const subscription=existing??await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
  try{await chatRequest('push_subscribe',{subscription:subscription.toJSON()});}catch(e){await subscription.unsubscribe().catch(()=>{});throw e;}
 }
 export async function disablePush(){
  const reg=await registration();const sub=await reg?.pushManager.getSubscription();if(!sub)return;
- try{await chatRequest('push_unsubscribe',{endpoint:sub.endpoint});}finally{await sub.unsubscribe();}
+ await sub.unsubscribe();
+ const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),3500);
+ try{await chatRequest('push_unsubscribe',{endpoint:sub.endpoint},controller.signal);}finally{window.clearTimeout(timer);}
 }
 export async function logoutChat(){try{await disablePush();}catch{/* The local subscription is always removed if available. */}}

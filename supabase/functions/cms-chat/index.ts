@@ -141,7 +141,7 @@ const config = () => {
       return json(result);
     }catch(e){
       const code=errorCode(e);
-      return json({error:code},code==='chat_forbidden'||code==='chat_policy_required'?403:code==='chat_missing'?404:code==='chat_quota'?409:code==='chat_unavailable'?503:400);
+      return json({error:code},code==='chat_forbidden'||code==='chat_policy_required'?403:code==='chat_missing'?404:(code==='chat_quota'||code==='chat_database_quota')?409:code==='chat_unavailable'?503:400);
     }
   };
 };
