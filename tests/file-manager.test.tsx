@@ -100,8 +100,11 @@ test('settings persists the selected folder and public prefix, and public proof 
     throw new Error('Unexpected request');
   });
   render(<MemoryRouter><ProfilePictureLocationPage /></MemoryRouter>);
-  await screen.findByRole('option', { name: 'assets' });
-  fireEvent.change(screen.getByLabelText('Open subfolder'), { target: { value: 'assets' } });
+  fireEvent.click(await screen.findByRole('button',{name:'Browse folders'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Open folder assets'}));
+  const select=screen.getByRole<HTMLButtonElement>('button',{name:'Select folder'});
+  await waitFor(()=>expect(select.disabled).toBe(false));
+  fireEvent.click(select);
   fireEvent.change(screen.getByLabelText('Website origin'), { target: { value: 'example.test' } });
   fireEvent.change(screen.getByLabelText('Website base path'), { target: { value: '/public/' } });
   const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save picture location' });

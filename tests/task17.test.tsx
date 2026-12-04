@@ -49,25 +49,31 @@ test('restricted workspace shows read-only profile, disables unassigned workstat
   expect(screen.getByLabelText<HTMLInputElement>('User role').value).toBe('Advisor');
   expect(screen.queryByRole('link', { name: 'Workstation' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Repositories' })).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'Tasks' }));
-  expect(await screen.findByRole('heading',{name:/Returned for Correction/})).toBeTruthy();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Submit for Review' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('link', { name: 'My Tasks' }));
+  expect(await screen.findByText('Returned for Correction')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Open task Check work'}));
+  expect(screen.queryByRole('button',{name:'Submit for Review'})).toBeNull();
 });
 
 test('a role member resubmits private draft IDs under the original task ID', async () => {
-  let updatedHome: MemberHome=home;
+  let updatedHome: MemberHome={...home,apps:[]};
   memberRequest.mockImplementation(async (request: MemberRequest) => {
     if (request.action === 'member_home') return updatedHome;
-    if (request.action === 'member_progress') { updatedHome={...home,tasks:[{...task,status:request.status}],links:request.files.map(file_id=>({task_id:task.id,file_id}))};return {saved:true}; }
+    if (request.action === 'member_progress') { updatedHome={...updatedHome,tasks:[{...task,status:request.status}],links:request.files.map(file_id=>({task_id:task.id,file_id}))};return {saved:true}; }
     if (request.action === 'member_submit') return { id: 'next-submission' };
     throw new Error('Unexpected request');
   });
   open('/member/tasks');
-  fireEvent.change(await screen.findByRole('combobox', { name: 'Task ID' }), { target: { value: task.id } });
-  fireEvent.click(screen.getByRole('checkbox', { name: /output.bin/ }));
+  fireEvent.click(await screen.findByRole('button',{name:'Open task Check work'}));
+  fireEvent.click(screen.getByRole('button',{name:'Work Files'}));
+  fireEvent.click(screen.getByRole('button',{name:'Select from My Drafts'}));
+  fireEvent.click(screen.getByRole('checkbox',{name:/output.bin/}));
+  fireEvent.click(screen.getByRole('button',{name:/Use selected files/}));
+  await waitFor(()=>expect(screen.getByText('output.bin')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', {name:'Mark Finished'}));
   await waitFor(()=>expect(screen.getByRole<HTMLButtonElement>('button',{name:'Submit for Review'}).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm'}));
   await screen.findByText(task.id + ' submitted for review.');
   expect(memberRequest).toHaveBeenCalledWith({ action: 'member_submit', taskId: task.id, files: ['work'] });
 });
