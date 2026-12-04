@@ -51,4 +51,5 @@ type Draft={body:string;file:File|null;reply:Message|null;pending:Outgoing|null}
 const drafts=new Map<string,Draft>();
 export function getDraft(key:string):Draft{return drafts.get(key)??{body:'',file:null,reply:null,pending:null};}
 export function putDraft(key:string,value:Draft){drafts.set(key,value);window.dispatchEvent(new CustomEvent('luxraj:chat-draft',{detail:key}));}
+export function forgetChatDraft(key:string){drafts.delete(key);window.dispatchEvent(new CustomEvent('luxraj:chat-draft',{detail:key}));}
 export function clearChatDrafts(){drafts.clear();}

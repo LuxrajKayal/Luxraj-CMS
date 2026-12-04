@@ -3,7 +3,7 @@ import webpush from 'npm:web-push@3.6.7';
 import { allowedSubscription, validFilename, fileBytes, errorCode } from './validation.ts';
 
 const bucket = 'cms-chat-attachments';
-const operations = new Set(['access','acknowledge','heartbeat','permissions','save_permissions','storage','save_storage','directory','badge','rooms','requests','audit','direct','group','task','announcement','join','messages','receipts','ack','mute','download','request_delete','decide','delete','archive','group_members','typing','typing_list','send','cancel_attachment','cleanup','push_key','push_subscribe','push_unsubscribe','push_enabled','deliver_batch','search','my_requests']);
+const operations = new Set(['access','acknowledge','heartbeat','permissions','save_permissions','storage','save_storage','directory','badge','rooms','requests','audit','direct','group','task','announcement','join','messages','receipts','ack','mute','download','request_delete','decide','delete','archive','group_members','typing','typing_list','send','cancel_attachment','cleanup','push_key','push_subscribe','push_unsubscribe','push_enabled','deliver_batch','search','my_requests','delete_room']);
 type Args = Record<string, unknown>;
 const config = () => {
   const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -31,6 +31,27 @@ const config = () => {
     if(removed.error)return false;
     const update=await client.from('cms_chat_attachments').update({state:'removed'}).eq('id',id).eq('state','purge');
     return !update.error;
+  }
+  async function purgeRoomObjects(roomId?:string){
+    // Only due, server-recorded object IDs can be removed. Keep quota reserved until confirmed.
+    let query=client.from('cms_chat_room_purge').select('id').lte('not_before',new Date().toISOString()).order('not_before').limit(100);
+    if(roomId)query=query.eq('room_id',roomId);
+    const rows=await query;
+    if(rows.error)throw rows.error;
+    const ids=(rows.data??[]).map(row=>row.id);
+    let removed=0;
+    for(let i=0;i<ids.length;i+=20){
+      const batch=ids.slice(i,i+20);
+      const result=await store.remove(batch);
+      if(result.error){console.error('cms-chat room object cleanup failed');continue;}
+      const update=await client.from('cms_chat_room_purge').delete().in('id',batch);
+      if(!update.error)removed+=batch.length;
+    }
+    let count=client.from('cms_chat_room_purge').select('id',{count:'exact',head:true});
+    if(roomId)count=count.eq('room_id',roomId);
+    const pending=await count;
+    if(pending.error)throw pending.error;
+    return {removed,remaining:pending.count??0};
   }
   async function keys() {
     const read=await client.from('cms_chat_push_config').select('public_key,private_key').eq('singleton',true).maybeSingle();
@@ -128,12 +149,24 @@ const config = () => {
         return json({ok:true});
       }
       if(op==='send')return json(await send(actor,args));
+      if(op==='delete_room'){
+        // The RPC verifies admin status and confirmation and commits the deletion first.
+        const result=await rpc(actor,op,args);
+        try{
+          const cleanup=await purgeRoomObjects(String(args.roomId));
+          return json({ok:true,pending:cleanup.remaining});
+        }catch{
+          console.error('cms-chat room cleanup deferred');
+          return json({ok:true,pending:result.pending});
+        }
+      }
       if(op==='cleanup'){
         const access=await authorize(actor);if(!access.admin)throw new Error('chat_forbidden');
         await rpc(actor,'expire_reservations');
         const ids=await rpc(actor,'purge_list') as string[];
         let removed=0;for(const id of ids.slice(0,100))if(await purge(id))removed++;
-        return json({removed,remaining:ids.length-removed});
+        const roomCleanup=await purgeRoomObjects();
+        return json({removed:removed+roomCleanup.removed,remaining:ids.length-removed+roomCleanup.remaining});
       }
       const result=await rpc(actor,op,args);
       if(op==='download'){

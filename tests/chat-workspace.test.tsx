@@ -33,3 +33,28 @@ describe('Chat workspace',()=>{
   view();expect(screen.getByText('Workplace communication policy')).toBeTruthy();expect(screen.queryByRole('textbox',{name:'Write a message'})).toBeNull();expect(mocked.request).not.toHaveBeenCalled();
  });
 });
+
+describe('Permanent conversation deletion',()=>{
+ it('requires reason and confirmation and calls the admin deletion operation',async()=>{
+  mocked.request.mockImplementation((op:string)=>Promise.resolve(op==='rooms'?[room]:op==='messages'?[msg]:op==='delete_room'?{ok:true,pending:0}:[]));
+  view();await screen.findByText('Administrative inspection does not change read receipts.');
+  fireEvent.click(screen.getByRole('button',{name:'Conversation details'}));
+  fireEvent.click(screen.getByRole('button',{name:'Delete entire conversation'}));
+  const button=screen.getByRole('button',{name:'Delete permanently'}) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.change(screen.getByRole('textbox',{name:'Reason for deletion'}),{target:{value:'Obsolete workplace thread'}});
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('checkbox',{name:'I understand that this action cannot be undone.'}));
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await screen.findByText('Conversation permanently deleted.');
+  expect(mocked.request).toHaveBeenCalledWith('delete_room',{roomId:'room',reason:'Obsolete workplace thread',confirmed:true});
+ });
+ it('does not expose deletion to members',async()=>{
+  mocked.status.user='b';mocked.status.access={admin:false,acknowledged:true,createGroups:false};
+  mocked.request.mockImplementation((op:string)=>Promise.resolve(op==='rooms'?[{...room,participating:true,can_send:true}]:op==='messages'?[msg]:[]));
+  view();await screen.findByRole('textbox',{name:'Write a message'});
+  fireEvent.click(screen.getByRole('button',{name:'Conversation details'}));
+  expect(screen.queryByRole('button',{name:'Delete entire conversation'})).toBeNull();
+ });
+});

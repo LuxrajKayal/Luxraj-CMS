@@ -1,7 +1,7 @@
 import { useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
 import { Link,useSearchParams } from 'react-router';
 import { ArrowLeft, Bell, BellOff, Check, CheckCheck, Clock, FileText, Info, MessageSquare, Paperclip, Plus, Search, Send, Users, X, Download, Eye, ChevronUp, AlertCircle, Volume2, VolumeX } from 'lucide-react';
-import { chatRequest,chatError,roomName,receiptState,sizeLabel,clock,dateLabel,validFile,encodeFile,getDraft,putDraft,type Person,type Room,type Message,type Outgoing,type Receipt,type Deletion,type SearchResult } from './chatApi';
+import { chatRequest,chatError,roomName,receiptState,sizeLabel,clock,dateLabel,validFile,encodeFile,getDraft,putDraft,forgetChatDraft,type Person,type Room,type Message,type Outgoing,type Receipt,type Deletion,type SearchResult } from './chatApi';
 import { useChatStatus } from './ChatProvider';
 import { enablePush,disablePush,pushStatus,pushSupported } from './push';
 import './chat.css';
@@ -87,7 +87,7 @@ function AttachFile({room,message}:{room:Room;message:Message}){
  return <div className="chat-attachment"><FileText size={22}/><span><strong>{a.filename}</strong><small>{sizeLabel(a.bytes)}</small></span>{image&&<button className="chat-icon" title="Preview image" aria-label={'Preview '+a.filename} disabled={busy} onClick={()=>void open(true)}><Eye size={17}/></button>}<button className="chat-icon" title="Download attachment" aria-label={'Download '+a.filename} disabled={busy} onClick={()=>void open(false)}><Download size={17}/></button>{error&&<small role="alert">{error}</small>}
  {preview&&<ChatDialog title={a.filename} close={()=>setPreview('')}><img className="chat-image-preview" src={preview} alt={a.filename}/></ChatDialog>}</div>;
 }
-function ConversationInfo({room,people,close,changed}:{room:Room;people:Person[];close():void;changed():void}){
+function ConversationInfo({room,people,close,changed,requestDeletion}:{room:Room;people:Person[];close():void;changed():void;requestDeletion():void}){
  const status=useChatStatus();const [add,setAdd]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const manage=room.kind==='group'&&(status.access?.admin||(room.creator===status.user&&status.access?.createGroups))&&!room.archived;
  async function act(op:string,params:Record<string,unknown>){setBusy(true);setError('');try{await chatRequest(op,{roomId:room.id,...params});changed();setAdd('');}catch(e){setError(chatError(e));}finally{setBusy(false);}}
@@ -96,15 +96,36 @@ function ConversationInfo({room,people,close,changed}:{room:Room;people:Person[]
  {manage&&<div className="chat-setting"><select aria-label="Add group member" value={add} onChange={e=>setAdd(e.target.value)}><option value="">Select new member</option>{people.filter(p=>!room.people.some(x=>x.id===p.id)).map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select><button disabled={busy||!add} onClick={()=>void act('group_members',{userId:add,remove:false})}>Add</button></div>}
  {room.participating&&<button disabled={busy} onClick={()=>void act('mute',{muted:!room.muted})}>{room.muted?'Unmute conversation':'Mute notifications'}</button>}
  {status.access?.admin&&<button disabled={busy} onClick={()=>void act('archive',{archived:!room.archived})}>{room.archived?'Reopen conversation':'Archive conversation'}</button>}
+ {status.access?.admin&&<div className="chat-delete-zone"><strong>Permanent deletion</strong><p>Remove this conversation for every participant.</p><button className="chat-danger" disabled={busy} onClick={requestDeletion}>Delete entire conversation</button></div>}
  {error&&<p role="alert" className="chat-error">{error}</p>}
  </ChatDialog>;
 }
+function DeleteConversationDialog({room,close,deleted}:{room:Room;close():void;deleted(pending:number):void}){
+ const status=useChatStatus();
+ const [reason,setReason]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ async function submit(e:FormEvent){
+  e.preventDefault();if(!confirmed||!reason.trim()||busy||!status.access?.admin)return;
+  setBusy(true);setError('');
+  try{const result=await chatRequest<{ok:boolean;pending:number}>('delete_room',{roomId:room.id,reason:reason.trim(),confirmed:true});if(!result.ok)throw new Error('chat_unavailable');deleted(result.pending);}
+  catch(e){setError(chatError(e));setBusy(false);}
+ }
+ return <ChatDialog title="Delete entire conversation?" close={()=>{if(!busy)close();}}>
+  <form onSubmit={submit}>
+   <div className="chat-delete-warning"><AlertCircle size={23}/><div><strong>{roomName(room,status.user)}</strong><p>All messages, replies, attachments, receipts and membership records will be permanently removed for every participant. This cannot be undone.</p></div></div>
+   {room.kind==='task'&&<p className="chat-muted">The assigned task and its submissions will not be deleted. A new discussion can be started later.</p>}
+   <label>Reason for deletion<textarea required maxLength={1000} rows={3} value={reason} onChange={e=>setReason(e.target.value)} placeholder="Enter the administrative reason (do not quote messages)."/></label>
+   <label className="chat-delete-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I understand that this action cannot be undone.</label>
+   {error&&<p className="chat-error" role="alert">{error}</p>}
+   <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="chat-destructive" disabled={busy||!confirmed||!reason.trim()}>{busy?'Deleting…':'Delete permanently'}</button></footer>
+  </form>
+ </ChatDialog>;
+}
 
-function Thread({room,people,back,changed,initialQuery='',embedded=false}:{room:Room;people:Person[];back?():void;changed():void;initialQuery?:string;embedded?:boolean}){
+function Thread({room,people,back,changed,deleted,initialQuery='',embedded=false}:{room:Room;people:Person[];back?():void;changed():void;deleted(pending:number):void;initialQuery?:string;embedded?:boolean}){
  const status=useChatStatus(),key=status.user+':'+room.id;
  const [draft,setLocal]=useState(()=>getDraft(key)),[messages,setMessages]=useState<Message[]>([]),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [limit,setLimit]=useState(50),[before,setBefore]=useState<number|undefined>(),[query,setQuery]=useState(initialQuery),[searchOpen,setSearchOpen]=useState(!!initialQuery),[typing,setTyping]=useState<string[]>([]);
- const [info,setInfo]=useState(false),[reason,setReason]=useState<{message:Message;admin:boolean}|null>(null),[receipts,setReceipts]=useState<Receipt[]|null>(null),[requests,setRequests]=useState<Deletion[]>([]);
+ const [info,setInfo]=useState(false),[deleteRoom,setDeleteRoom]=useState(false),[reason,setReason]=useState<{message:Message;admin:boolean}|null>(null),[receipts,setReceipts]=useState<Receipt[]|null>(null),[requests,setRequests]=useState<Deletion[]>([]);
  const [newBelow,setNewBelow]=useState(false),[busy,setBusy]=useState(false);
  const log=useRef<HTMLDivElement>(null),fileInput=useRef<HTMLInputElement>(null),scrollAction=useRef<'bottom'|'preserve'|'none'>('bottom'),previousHeight=useRef(0),previousTop=useRef(0),typingAt=useRef(0),latest=useRef(0),ackAt=useRef(''),visible=useRef(true);
  const readOnly=!room.participating||room.archived||room.can_send===false||room.kind==='announcement'&&!status.access?.admin;
@@ -204,7 +225,8 @@ function Thread({room,people,back,changed,initialQuery='',embedded=false}:{room:
     <button className="chat-primary chat-send" disabled={!!draft.pending||!draft.body.trim()&&!draft.file} aria-label="Send message"><Send size={19}/></button></div>
    <div className="chat-composer-foot"><span>Workplace communication · Super Admin can review</span><small>{draft.body.length}/5000 · Enter to send</small></div>
   </form>}
-  {info&&<ConversationInfo room={room} people={people} close={()=>setInfo(false)} changed={changed}/>}
+  {info&&<ConversationInfo room={room} people={people} close={()=>setInfo(false)} changed={changed} requestDeletion={()=>{setInfo(false);setDeleteRoom(true);}}/>}
+  {deleteRoom&&status.access?.admin&&<DeleteConversationDialog room={room} close={()=>setDeleteRoom(false)} deleted={pending=>{setDeleteRoom(false);forgetChatDraft(key);deleted(pending);}}/>}
   {reason&&<ReasonDialog title={reason.admin?'Remove message as Super Admin':'Request message deletion'} close={()=>setReason(null)} action={async text=>{await chatRequest(reason.admin?'delete':'request_delete',{roomId:room.id,messageId:reason.message.id,reason:text});setNotice(reason.admin?'Message removed.':'Deletion request submitted.');status.refresh();}}/>}
   {receipts&&<ChatDialog title="Message delivery information" close={()=>setReceipts(null)}>{receipts.length?receipts.map((r,i)=><div key={i} className="chat-setting"><strong>{r.name}</strong><span>{r.read?'Read':r.delivered?'Delivered':'Sent'}</span></div>):<p>No recipients recorded for this message.</p>}</ChatDialog>}
  </section>;
@@ -226,6 +248,7 @@ function AuditLog(){
 function ChatWorkspace(){
  const status=useChatStatus(),[params,setParams]=useSearchParams(),roomId=params.get('room')??'',admin=!!status.access?.admin;
  const [filter,setFilter]=useState<Filter>(params.get('view')==='all'&&admin?'All conversations':'Chats'),[query,setQuery]=useState(''),[messageSearch,setMessageSearch]=useState(false),[results,setResults]=useState<SearchResult[]>([]),[resultQuery,setResultQuery]=useState(''),[rooms,setRooms]=useState<Room[]>([]),[people,setPeople]=useState<Person[]>([]),[selected,setSelected]=useState<Room|null>(null),[loaded,setLoaded]=useState(false),[error,setError]=useState(''),[create,setCreate]=useState<'direct'|'group'|'announcement'|null>(null),[settings,setSettings]=useState(false),[offset,setOffset]=useState(0),[more,setMore]=useState(false),[creating,setCreating]=useState(false);
+ const [deletionNotice,setDeletionNotice]=useState('');
  const all=filter==='All conversations'||admin&&params.get('view')==='all';
  const management=filter==='Deletion requests'||filter==='Audit';
  useEffect(()=>{const c=new AbortController();const timer=window.setTimeout(()=>{
@@ -234,7 +257,8 @@ function ChatWorkspace(){
   if(messageSearch&&query.trim().length>=2)void chatRequest<SearchResult[]>('search',{query:query.trim(),all},c.signal).then(r=>{if(!c.signal.aborted)setResults(r);}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});
   else setResults([]);
  },query?180:0);return()=>{c.abort();window.clearTimeout(timer);};},[status.revision,all,query,messageSearch,offset]);
- useEffect(()=>{if(!roomId){setSelected(null);return;}const c=new AbortController();void chatRequest<Room[]>('rooms',{roomId,all:admin},c.signal).then(r=>{if(!c.signal.aborted)setSelected(r[0]??null);}).catch(e=>{if(!c.signal.aborted){setSelected(null);setError(chatError(e));}});return()=>c.abort();},[roomId,status.revision,admin]);
+ useEffect(()=>{if(!roomId){setSelected(null);return;}const c=new AbortController();void chatRequest<Room[]>('rooms',{roomId,all:admin},c.signal).then(r=>{if(!c.signal.aborted){setSelected(r[0]??null);if(!r.length){forgetChatDraft(status.user+':'+roomId);setParams(all?{view:'all'}:{},{replace:true});setDeletionNotice('This conversation is no longer available.');}}}).catch(e=>{if(!c.signal.aborted){setSelected(null);setError(chatError(e));}});return()=>c.abort();},[roomId,status.revision,admin]);
+ function removed(pending:number){setRooms(old=>old.filter(r=>r.id!==roomId));setResults(old=>old.filter(r=>r.room_id!==roomId));setSelected(null);setParams(all?{view:'all'}:{},{replace:true});setDeletionNotice(pending?'Conversation deleted. '+pending+' attachment(s) remain queued for storage cleanup.':'Conversation permanently deleted.');status.refresh();}
  function choose(id:string,search=''){setResultQuery(search);setParams({room:id,...(all?{view:'all'}:{})});}
  function go(f:Filter){setFilter(f);setOffset(0);setQuery('');setMessageSearch(false);setResultQuery('');if(f==='All conversations')setParams({view:'all'});else setParams({});}
  function created(id:string){setCreate(null);setFilter('Chats');setQuery('');setParams({room:id});status.refresh();}
@@ -244,6 +268,7 @@ function ChatWorkspace(){
  return <div className="chat-page">
   <header className="chat-page-header"><div><h1>{admin?'Communication Centre':'Luxraj Chat'}</h1><small>{status.connected?'Live updates connected':'Refreshing automatically'} · Work conversations</small></div><div className="chat-header-actions"><button className="chat-icon" aria-label="Notification settings" onClick={()=>setSettings(true)}><Bell size={21}/></button><button className="chat-primary" onClick={()=>setCreate('direct')}><Plus size={17}/> New chat</button></div></header>
   <nav className="chat-tabs" aria-label="Chat sections">{filters.map(f=><button key={f} aria-current={filter===f?'page':undefined} onClick={()=>go(f)}>{f}{f==='Unread'&&status.unread>0?' ('+status.unread+')':''}</button>)}</nav>
+  {deletionNotice&&<div className="chat-notice" role="status">{deletionNotice}<button className="chat-icon" aria-label="Dismiss deletion notice" onClick={()=>setDeletionNotice('')}><X size={15}/></button></div>}
   {management?filter==='Deletion requests'?<DeletionQueue open={id=>{setFilter('All conversations');setParams({room:id,view:'all'});}}/>:<AuditLog/>:<div className={'chat-workspace'+(roomId?' chat-open':'')}>
    <aside className="chat-directory" aria-label="Conversations"><div className="chat-directory-tools"><label className="chat-search-input"><Search size={17}/><input type="search" aria-label="Search people or conversations" value={query} onChange={e=>{setOffset(0);setQuery(e.target.value);}} placeholder={messageSearch?'Search messages…':'Find people or chats'}/></label><div className="chat-filter-actions"><button aria-pressed={messageSearch} onClick={()=>setMessageSearch(v=>!v)}>Search messages</button>{status.access?.createGroups&&<button onClick={()=>setCreate('group')}>New group</button>}{admin&&<button onClick={()=>setCreate('announcement')}>New announcement</button>}</div></div>
     {error&&<p className="chat-error" role="alert">{error}</p>}
@@ -255,7 +280,7 @@ function ChatWorkspace(){
     </div>
     {!messageSearch&&filter!=='People'&&(offset>0||more)&&<footer className="chat-pagination"><button disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-100))}>Previous</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={!more} onClick={()=>setOffset(n=>n+100)}>Next</button></footer>}
    </aside>
-   <main className="chat-conversation">{roomId&&selected?.id===roomId?<Thread key={roomId+':'+resultQuery} room={selected} people={people} initialQuery={resultQuery} back={()=>setParams(all?{view:'all'}:{})} changed={status.refresh}/>:<div className="chat-placeholder"><MessageSquare size={48}/><h2>{roomId?'Opening conversation…':'Your workplace conversations'}</h2><p>{roomId?'Select another conversation or refresh if this one is unavailable.':'Select a conversation or start a new chat.'}</p>{roomId&&<button onClick={()=>setParams({})}>Back to conversations</button>}</div>}</main>
+   <main className="chat-conversation">{roomId&&selected?.id===roomId?<Thread key={roomId+':'+resultQuery} room={selected} people={people} initialQuery={resultQuery} back={()=>setParams(all?{view:'all'}:{})} changed={status.refresh} deleted={removed}/>:<div className="chat-placeholder"><MessageSquare size={48}/><h2>{roomId?'Opening conversation…':'Your workplace conversations'}</h2><p>{roomId?'Select another conversation or refresh if this one is unavailable.':'Select a conversation or start a new chat.'}</p>{roomId&&<button onClick={()=>setParams({})}>Back to conversations</button>}</div>}</main>
   </div>}
   {create&&<ComposeDialog kind={create} people={people} close={()=>setCreate(null)} created={created}/>}
   {settings&&<NotificationSettings close={()=>setSettings(false)}/>}
@@ -263,9 +288,9 @@ function ChatWorkspace(){
 }
 export default function ChatPage(){return <ChatGate><ChatWorkspace/></ChatGate>;}
 function TaskThread({taskId}:{taskId:string}){
- const status=useChatStatus();const [roomId,setRoomId]=useState(''),[room,setRoom]=useState<Room|null>(null),[people,setPeople]=useState<Person[]>([]),[error,setError]=useState(''),[revision,setRevision]=useState(0);
- useEffect(()=>{const c=new AbortController();setRoomId('');setRoom(null);setError('');void chatRequest<{roomId:string}>('task',{taskId},c.signal).then(r=>{if(!c.signal.aborted)setRoomId(r.roomId);}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});return()=>c.abort();},[taskId,revision]);
- useEffect(()=>{if(!roomId)return;const c=new AbortController();void chatRequest<Room[]>('rooms',{roomId,all:!!status.access?.admin},c.signal).then(r=>{if(!c.signal.aborted)setRoom(r[0]??null);}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});void chatRequest<Person[]>('directory',{},c.signal).then(setPeople).catch(()=>{});return()=>c.abort();},[roomId,status.revision,status.access?.admin]);
- return <div className="chat-task-embed">{error&&<p role="alert" className="chat-error">{error}<button onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}{room?<><div className="chat-task-toolbar"><small>Discussion is independent of formal submissions.</small><Link to={(status.access?.admin?'/chat':'/member/chat')+'?room='+room.id}>Open in Chat</Link></div><Thread key={room.id} room={room} people={people} changed={status.refresh} embedded/></>:!error&&<p role="status">Opening task discussion…</p>}</div>;
+ const status=useChatStatus();const [roomId,setRoomId]=useState(''),[room,setRoom]=useState<Room|null>(null),[people,setPeople]=useState<Person[]>([]),[error,setError]=useState(''),[revision,setRevision]=useState(0),[deletionNotice,setDeletionNotice]=useState('');
+ useEffect(()=>{const c=new AbortController();setRoomId('');setRoom(null);setError('');setDeletionNotice('');void chatRequest<{roomId:string}>('task',{taskId},c.signal).then(r=>{if(!c.signal.aborted)setRoomId(r.roomId);}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});return()=>c.abort();},[taskId,revision]);
+ useEffect(()=>{if(!roomId)return;const c=new AbortController();void chatRequest<Room[]>('rooms',{roomId,all:!!status.access?.admin},c.signal).then(r=>{if(!c.signal.aborted){setRoom(r[0]??null);if(!r.length){forgetChatDraft(status.user+':'+roomId);setRoomId('');setDeletionNotice('This discussion is no longer available.');}}}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});void chatRequest<Person[]>('directory',{},c.signal).then(setPeople).catch(()=>{});return()=>c.abort();},[roomId,status.revision,status.access?.admin]);
+ return <div className="chat-task-embed">{error&&<p role="alert" className="chat-error">{error}<button onClick={()=>setRevision(n=>n+1)}>Retry</button></p>}{room?<><div className="chat-task-toolbar"><small>Discussion is independent of formal submissions.</small><Link to={(status.access?.admin?'/chat':'/member/chat')+'?room='+room.id}>Open in Chat</Link></div><Thread key={room.id} room={room} people={people} changed={status.refresh} deleted={pending=>{setRoom(null);setRoomId('');setDeletionNotice(pending?'Discussion deleted. Attachment cleanup is queued.':'Discussion permanently deleted.');status.refresh();}} embedded/></>:deletionNotice?<div className="chat-notice" role="status"><span>{deletionNotice} The task is unchanged.</span><button onClick={()=>setRevision(n=>n+1)}>Start new discussion</button></div>:!error&&<p role="status">Opening task discussion…</p>}</div>;
 }
 export function TaskDiscussion({taskId}:{taskId:string}){return <ChatGate><TaskThread key={taskId} taskId={taskId}/></ChatGate>;}
