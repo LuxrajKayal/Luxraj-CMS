@@ -208,6 +208,16 @@ export function createMembers(client: SupabaseClient) {
       }
     }
   }
+  async function stagePicture(userId: string, pictureId: string, actor: string, deps: MemberDependencies) {
+    const file = await pendingPicture(userId, pictureId);
+    const location = await deps.pictureLocation();
+    if (!location) throw new WorkspaceError('invalid_profile_destination', 422);
+    const { repositoryId, branch, folder } = location;
+    const { repo, git } = await repository(repositoryId, deps);
+    const commit = await git.requireBranch(repo, branch);
+    return await deps.stagePicture({ action: 'profile_picture_stage', repositoryId, branch, commit, originalBlob: null,
+      path: [...folder.split('/'), pictureFilename(userId, pictureId)], ...file, pictureActor: userId, pictureId }, actor);
+  }
   async function admin(body: MemberRequest, actor: string, deps: MemberDependencies) {
     switch (body.action) {
       case 'people_list': {
@@ -390,18 +400,33 @@ export function createMembers(client: SupabaseClient) {
         if (!changed) throw new WorkspaceError('picture_review_stale', 409);
         return { saved: true };
       }
-      case 'people_stage_picture': {
-        const file = await pendingPicture(body.userId, body.pictureId);
-        const location = await deps.pictureLocation();
-        if (!location) throw new WorkspaceError('invalid_profile_destination', 422);
-        const { repositoryId, branch, folder } = location;
-        const { repo, git } = await repository(repositoryId, deps);
-        const commit = await git.requireBranch(repo, branch);
-        return await deps.stagePicture({ action: 'profile_picture_stage', repositoryId, branch, commit, originalBlob: null,
-          path: [...folder.split('/'), pictureFilename(body.userId, body.pictureId)],
-          ...file, pictureActor: body.userId, pictureId: body.pictureId,
-        }, actor);
+      case 'people_upload_picture': {
+        if (!validId(body.userId) || !body.file || !validId(body.file.id) || !filePath([body.file.name])) throw bad();
+        const target = await requireMember(body.userId);
+        if (target.picture_state === 'pending' || target.picture_review) throw new WorkspaceError('picture_review_stale', 409);
+        if (!await deps.pictureLocation()) throw new WorkspaceError('invalid_profile_destination', 422);
+        const payload = await validateFile(body.file, true);
+        if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
+        const pictureId = value(await client.rpc('cms_save_member_file', {
+          actor: body.userId, app: null, file: body.file.id, file_name: body.file.name,
+          content_type: payload.mime, payload: body.file.contents, checksum: payload.sha256,
+        }));
+        return await stagePicture(body.userId, pictureId as string, actor, deps);
       }
+      case 'people_remove_picture': {
+        if (!validId(body.userId)) throw bad();
+        const target = await requireMember(body.userId);
+        if (target.picture_state === 'pending' || target.picture_review) throw new WorkspaceError('picture_review_stale', 409);
+        if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
+        const changed = value(await client.from(profiles).update({
+          approved_picture_url: null, picture_state: target.picture_state === 'returned' ? 'returned' : 'unset',
+        }).eq('user_id', body.userId).eq('disabled', false).eq('picture_state', target.picture_state)
+          .is('picture_review', null).select('user_id').maybeSingle());
+        if (!changed) throw new WorkspaceError('picture_review_stale', 409);
+        return { saved: true };
+      }
+      case 'people_stage_picture':
+        return await stagePicture(body.userId, body.pictureId, actor, deps);
     }
   }
   return { member, admin, pendingPicture, validateSubmission, submissionFileRow };

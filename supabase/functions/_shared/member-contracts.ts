@@ -53,6 +53,8 @@ export type MemberCalls = {
   people_submission_file: [{ submissionId: string; fileId: string }, { file: MemberOutput; taskId: string }];
   people_picture: [{ userId: string; pictureId: string }, { file: MemberOutput }];
   people_return_picture: [{ userId: string; pictureId: string; comment: string }, { saved: true }];
+  people_upload_picture: [{ userId: string; file: MemberOutput }, { draft: StoredFile }];
+  people_remove_picture: [{ userId: string }, { saved: true }];
   people_stage_picture: [{ userId: string; pictureId: string }, { draft: StoredFile }];
 };
 

@@ -40,7 +40,7 @@ export function publicPrefix(value: unknown) {
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-        !url.hostname.includes('.') || /%2f|%5c|%00/i.test(url.pathname)) throw new Error();
+        !url.hostname.includes('.') || /%2f|%5c|%00/i.test(url.pathname) || /\.(?:webp|png|jpe?g|gif|avif|svg|ico|bmp)(?:\/|$)/i.test(decodeURIComponent(url.pathname))) throw new Error();
     return url.href.replace(/\/+$/, '') + '/';
   } catch { throw new WorkspaceError('invalid_public_prefix', 422); }
 }
@@ -137,16 +137,19 @@ export function createFileDrafts(client: SupabaseClient) {
       return toStored(data as Row);
     },
     async location(): Promise<ProfilePictureLocation | null> {
-      const { data, error } = await client.from('cms_profile_picture_location').select('repository_id,branch,folder,public_prefix')
+      const { data, error } = await client.from('cms_profile_picture_location').select('repository_id,branch,folder,public_prefix,public_base')
         .eq('singleton', true).maybeSingle();
       if (error) throw error;
-      return data ? { repositoryId: data.repository_id, branch: data.branch, folder: data.folder, publicPrefix: data.public_prefix } : null;
+      return data ? { repositoryId: data.repository_id, branch: data.branch, folder: data.folder, publicPrefix: data.public_prefix, ...(data.public_base ? { publicBase: data.public_base } : {}) } : null;
     },
     async saveLocation(location: ProfilePictureLocation) {
       const { error } = await client.from('cms_profile_picture_location').upsert({
         singleton: true, repository_id: location.repositoryId, branch: location.branch,
         folder: location.folder, public_prefix: location.publicPrefix,
+        ...(location.publicBase ? { public_base: location.publicBase } : {}),
       });
+      if (error?.message === 'picture_location_in_use') throw new WorkspaceError('picture_location_in_use', 409);
+      if (error?.message === 'invalid_public_prefix') throw new WorkspaceError('invalid_public_prefix', 422);
       if (error) throw error;
       return location;
     },

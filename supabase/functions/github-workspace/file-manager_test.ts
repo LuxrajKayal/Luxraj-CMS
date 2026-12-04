@@ -27,6 +27,8 @@ Deno.test('validates exact bytes independently of file type or MIME, and rejects
   assert.equal(publicPrefix('https://example.test/images'), 'https://example.test/images/');
   assert.equal(profileAssetUrl('https://example.test/images', 'name #1.webp'), 'https://example.test/images/name%20%231.webp');
   assert.throws(() => publicPrefix('https://user:secret@example.test/image#hash'), { message: 'invalid_public_prefix' });
+  assert.throws(() => publicPrefix('https://example.test/images/author1.webp/'), { message: 'invalid_public_prefix' });
+  assert.throws(() => publicPrefix('https://example.test/images/author1%2Ewebp/'), { message: 'invalid_public_prefix' });
 });
 
 async function fixture(members?: ReturnType<typeof createMembers>) {

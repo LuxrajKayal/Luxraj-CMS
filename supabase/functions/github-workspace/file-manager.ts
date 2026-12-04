@@ -61,9 +61,11 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
   }
   if (locationOperation) {
     const prefix = publicPrefix(body.publicPrefix);
+    const base = body.publicBase === undefined ? undefined : publicPrefix(body.publicBase);
+    if (base && (!prefix.startsWith(base) || prefix === base)) throw new WorkspaceError('invalid_public_prefix', 422);
     await git.fileManagerTree(repository, branch, segments);
     await check();
-    return { location: await files.saveLocation({ repositoryId: repository.id, branch, folder: target, publicPrefix: prefix }) };
+    return { location: await files.saveLocation({ repositoryId: repository.id, branch, folder: target, publicPrefix: prefix, ...(base ? { publicBase: base } : {}) }) };
   }
 
   const scope = { userId, repositoryId: repository.id, branch };
