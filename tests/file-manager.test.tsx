@@ -10,7 +10,7 @@ import { CompareFiles } from '../src/features/file-manager/FileComparison';
 import { previewFormat } from '../src/features/file-manager/preview-format';
 import { sanitizeDocument } from '../src/features/file-manager/DocxPreview';
 import { verifyPublicPicture } from '../src/features/file-manager/profile-proof';
-import { ProfilePictureLocationPage } from '../src/features/settings/ProfilePictureLocationPage';
+import { ProfilePictureLocationPage, pictureDirectory, publicPictureBase } from '../src/features/settings/ProfilePictureLocationPage';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('../src/features/workspace/api', async original => ({
@@ -102,7 +102,8 @@ test('settings persists the selected folder and public prefix, and public proof 
   render(<MemoryRouter><ProfilePictureLocationPage /></MemoryRouter>);
   await screen.findByRole('option', { name: 'assets' });
   fireEvent.change(screen.getByLabelText('Open subfolder'), { target: { value: 'assets' } });
-  fireEvent.change(screen.getByLabelText('Public website URL'), { target: { value: 'https://example.test/public/' } });
+  fireEvent.change(screen.getByLabelText('Website origin'), { target: { value: 'example.test' } });
+  fireEvent.change(screen.getByLabelText('Website base path'), { target: { value: '/public/' } });
   const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save picture location' });
   await waitFor(() => expect(save.disabled).toBe(false));
   fireEvent.click(save);
@@ -118,4 +119,11 @@ test('settings persists the selected folder and public prefix, and public proof 
   expect(await verifyPublicPicture('https://example.test/public/one.webp', await sha256(image), signal, fakeFetch)).toBe(true);
   expect(await verifyPublicPicture('https://example.test/public/one.webp', '1'.repeat(64), signal, fakeFetch)).toBe(false);
   expect(fakeFetch.mock.calls.length).toBe(2);
+});
+
+test('picture URL resolver preserves relative path and rejects filenames', () => {
+  expect(pictureDirectory(['site','assets','images','authors'],'site','https://luxrajkayal.github.io/Luxraj-Blog/')).toBe('https://luxrajkayal.github.io/Luxraj-Blog/assets/images/authors/');
+  expect(pictureDirectory(['site','assets','images','authors'],'site','blog.luxraj.com')).toBe('https://blog.luxraj.com/assets/images/authors/');
+  expect(publicPictureBase('https://example.test/assets/author.webp/')).toBe('');
+  expect(pictureDirectory(['site','assets'],'other','https://example.test/')).toBe('');
 });

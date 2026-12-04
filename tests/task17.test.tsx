@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { MemberHome, MemberRequest, MemberTask } from '../supabase/functions/_shared/member-contracts';
-import { MemberLayout, MemberProfilePage, MemberTasksPage, MemberWorkstation } from '../src/features/people/MemberWorkspace';
+import { MemberLayout, MemberProfilePage, MemberTasksPage, MemberWorkstation, PersonAvatar } from '../src/features/people/MemberWorkspace';
 import { AdminAccountPanel } from '../src/features/people/AdminAccountPanel';
 import { AdminTasks } from '../src/features/people/AdminTasks';
 
@@ -160,4 +160,16 @@ test('Force Complete requires a reason and explicit confirmation and records the
  await screen.findByText('Force completed by Super Admin');
  expect(memberRequest).toHaveBeenCalledWith({action:'people_force_complete',taskId:task.id,expectedStatus:'submitted',submissionId:'previous',reason:'Work accepted offline'});
  expect(screen.queryByRole('link',{name:/GitHub commit/})).toBeNull();
+});
+
+test('published avatar falls back only to the previous public URL while replacement deploys', () => {
+  const url = 'https://example.test/authors/new.webp';
+  const previousUrl = 'https://example.test/authors/old.webp';
+  render(<PersonAvatar name="Fixture Member" url={url} previousUrl={previousUrl} />);
+  expect(screen.getByRole('img').getAttribute('src')).toBe(url);
+  fireEvent.error(screen.getByRole('img'));
+  expect(screen.getByRole('img').getAttribute('src')).toBe(previousUrl);
+  fireEvent.error(screen.getByRole('img'));
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.getByLabelText('Fixture Member')).toBeTruthy();
 });

@@ -5,7 +5,7 @@ export type MemberRole = typeof memberRoles[number];
 export type MemberProfile = {
   user_id: string; full_name: string; birth_date: string; gender: string; qualifications: string;
   role: MemberRole; description: string; picture_state: 'unset' | 'pending' | 'returned' | 'published';
-  pending_picture: string | null; approved_picture_url: string | null; picture_comment: string; picture_review?: string | null; disabled: boolean; onboarding_completed?: boolean;
+  pending_picture: string | null; approved_picture_url: string | null; previous_picture_url?: string | null; picture_comment: string; picture_review?: string | null; disabled: boolean; onboarding_completed?: boolean;
 };
 export type MemberAccount = { id: string; email: string; profile: MemberProfile | null };
 export type MemberFields = Pick<MemberProfile, 'full_name' | 'birth_date' | 'gender' | 'qualifications' | 'role' | 'description'> & { email: string };

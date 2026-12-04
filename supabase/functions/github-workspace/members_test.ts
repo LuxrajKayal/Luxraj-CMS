@@ -164,6 +164,8 @@ Deno.test('Restricted operations check ownership, assigned paths, profile bytes 
   assert.equal((await send(author, 'file_save')).status, 403);
   assert.equal((await send(author, 'confirm_commit')).status, 403);
   assert.equal((await send(author, 'people_submission_file')).status, 403);
+  assert.equal((await send(author, 'people_upload_picture')).status, 403);
+  assert.equal((await send(author, 'people_remove_picture')).status, 403);
   assert.equal((await send(developer, 'member_launch', { appId })).status, 403);
   assert.equal((await send(author, 'member_input', { appId, path: 'unassigned.dat', commit: head })).status, 403);
   assert.deepEqual(remote, []);

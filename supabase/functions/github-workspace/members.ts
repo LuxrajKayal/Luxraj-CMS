@@ -10,14 +10,14 @@ const assignments = 'cms_member_apps';
 const tasks = 'cms_tasks';
 const submissions = 'cms_task_submissions';
 const files = 'cms_member_files';
-const profileFields = 'user_id,full_name,birth_date,gender,qualifications,role,description,picture_state,pending_picture,approved_picture_url,picture_comment,picture_review,disabled,onboarding_completed';
+const profileFields = 'user_id,full_name,birth_date,gender,qualifications,role,description,picture_state,pending_picture,approved_picture_url,previous_picture_url,picture_comment,picture_review,disabled,onboarding_completed';
 const assigneeFields = 'id,name,repository_id,branch,application,inputs';
 const fileFields = 'id,name,mime,created_at';
 const taskFields = 'id,user_id,task_type,description,status,comment,submission_id,created_at,active_review,commit_sha,commit_repository,commit_branch,force_completed_at,force_completion_reason';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const taskIdPattern = /^TSK-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}$/;
 const knownErrors = new Set(['member_forbidden', 'assignment_revoked', 'member_storage_limit', 'task_unavailable',
-  'task_files_invalid', 'member_file_conflict', 'review_in_progress', 'task_has_publish_drafts', 'member_file_linked', 'force_reason_required', 'task_review_stale']);
+  'task_files_invalid', 'member_file_conflict', 'review_in_progress', 'task_has_publish_drafts', 'member_file_linked', 'force_reason_required', 'task_review_stale', 'picture_review_stale']);
 const bad = () => new WorkspaceError('member_invalid', 400);
 const missing = () => new WorkspaceError('member_unavailable', 404);
 const validId = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
@@ -407,8 +407,8 @@ export function createMembers(client: SupabaseClient) {
         if (!await deps.pictureLocation()) throw new WorkspaceError('invalid_profile_destination', 422);
         const payload = await validateFile(body.file, true);
         if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
-        const pictureId = value(await client.rpc('cms_save_member_file', {
-          actor: body.userId, app: null, file: body.file.id, file_name: body.file.name,
+        const pictureId = value(await client.rpc('cms_admin_save_picture', {
+          target: body.userId, file: body.file.id, file_name: body.file.name,
           content_type: payload.mime, payload: body.file.contents, checksum: payload.sha256,
         }));
         return await stagePicture(body.userId, pictureId as string, actor, deps);

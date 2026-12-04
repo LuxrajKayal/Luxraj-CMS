@@ -88,7 +88,7 @@ export function MemberLayout() {
     <aside>
       <Brand compact={collapsed} />
       <button className="member-collapse" type="button" onClick={() => setCollapsed(v => !v)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>{collapsed ? '»' : '«'}</button>
-      <div className="member-identity"><PersonAvatar name={home.profile.full_name} url={home.profile.approved_picture_url} />
+      <div className="member-identity"><PersonAvatar name={home.profile.full_name} url={home.profile.approved_picture_url} previousUrl={home.profile.previous_picture_url} />
       {!collapsed && <><strong>{home.profile.full_name}</strong><small>{roleName[home.profile.role]} workspace</small></>}</div>
       <nav aria-label="Member navigation">
         <NavLink to="/member/dashboard">Dashboard</NavLink>
@@ -103,13 +103,30 @@ export function MemberLayout() {
   </div>;
 }
 
-export function PersonAvatar({name,url}: {name:string;url?:string|null}) {
+export function PersonAvatar({name,url,previousUrl}: {name:string;url?:string|null;previousUrl?:string|null}) {
   const [failed,setFailed] = useState(false);
-  useEffect(() => setFailed(false), [url]);
-  useEffect(() => { if (!failed || !url) return; const retry = window.setTimeout(() => setFailed(false), 15000); return () => window.clearTimeout(retry); }, [failed, url]);
+  const [fallbackFailed,setFallbackFailed] = useState(false);
+  useEffect(() => { setFailed(false); setFallbackFailed(false); }, [url, previousUrl]);
+  useEffect(() => {
+    if (!failed || !url) return;
+    let cancelled = false;
+    let timer: number;
+    let probe: HTMLImageElement | undefined;
+    const schedule = () => { timer = window.setTimeout(() => {
+      if (cancelled) return;
+      probe = new Image();
+      probe.referrerPolicy = 'no-referrer';
+      probe.onload = () => { if (!cancelled) setFailed(false); };
+      probe.onerror = () => { if (!cancelled) schedule(); };
+      probe.src = url;
+    }, 15000); };
+    schedule();
+    return () => { cancelled = true; window.clearTimeout(timer); if (probe) { probe.onload = null; probe.onerror = null; } };
+  }, [failed, url]);
   const initials = name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
-  return url && !failed ? <img className="people-avatar" src={url} alt={name + ' profile picture'} referrerPolicy="no-referrer" onError={()=>setFailed(true)} />
-    : <span className="people-avatar avatar-fallback" aria-label={name}>{initials || 'U'}</span>;
+  if (url && !failed) return <img key={url} className="people-avatar" src={url} alt={name + ' profile picture'} referrerPolicy="no-referrer" onError={()=>setFailed(true)} />;
+  if (url && previousUrl && previousUrl !== url && !fallbackFailed) return <img key={previousUrl} className="people-avatar" src={previousUrl} alt={name + ' profile picture'} referrerPolicy="no-referrer" onError={()=>setFallbackFailed(true)} />;
+  return <span className="people-avatar avatar-fallback" aria-label={name}>{initials || 'U'}</span>;
 }
 
 export function MemberLanding() {
@@ -121,7 +138,7 @@ export function MemberDashboard() {
   const {home,refresh} = useMember();
   const stats = [['Pending','pending'],['Working','working'],['Finished','finished'],['In review','submitted'],['Returned','returned'],['Completed','completed']] as const;
   return <><ModuleTopbar title={roleName[home.profile.role] + ' Dashboard'}><button onClick={refresh}>Refresh</button></ModuleTopbar>
-    <div className="module-body people-page"><div className="people-panel people-identity"><PersonAvatar name={home.profile.full_name} url={home.profile.approved_picture_url}/>
+    <div className="module-body people-page"><div className="people-panel people-identity"><PersonAvatar name={home.profile.full_name} url={home.profile.approved_picture_url} previousUrl={home.profile.previous_picture_url}/>
       <div><h2>Welcome, {home.profile.full_name}</h2><p>{roleName[home.profile.role]} · {home.apps.length} assigned applications</p>
       {home.profile.picture_state !== 'published' && <Link to="/member/profile">Profile picture: {home.profile.picture_state === 'unset' ? 'not submitted' : home.profile.picture_state}</Link>}</div></div>
     <div className="people-stats">{stats.map(([label,state])=><Link key={state} to="/member/tasks" className="people-stat"><small>{label}</small><strong>{home.counts?.[state] ?? home.tasks.filter(t=>t.status===state).length}</strong></Link>)}</div>
@@ -158,11 +175,11 @@ export function MemberProfilePage() {
   return <>
     <ModuleTopbar title="Profile" />
     <section className="module-body people-panel">
-      <div className="people-identity"><PersonAvatar name={profile.full_name} url={profile.approved_picture_url}/><div><h2>{profile.full_name}</h2><p>{roleName[profile.role]}</p></div></div>
+      <div className="people-identity"><PersonAvatar name={profile.full_name} url={profile.approved_picture_url} previousUrl={profile.previous_picture_url}/><div><h2>{profile.full_name}</h2><p>{roleName[profile.role]}</p></div></div>
       <h2>Personal information</h2>
       <AccountDetails fields={{ ...profile, email: session?.user.email ?? '' }} />
       <h2>Profile picture</h2>
-      {profile.approved_picture_url && <PersonAvatar name={profile.full_name} url={profile.approved_picture_url} />}
+      {profile.approved_picture_url && <PersonAvatar name={profile.full_name} url={profile.approved_picture_url} previousUrl={profile.previous_picture_url} />}
       {profile.picture_state === 'returned' && <p role="status">Returned for correction. {profile.picture_comment}</p>}
       {profile.picture_state === 'pending' && <p role="status">Picture awaiting review or publication.</p>}
       <p>Use a WebP image between 15 and 150 KB. A square image works best.</p>

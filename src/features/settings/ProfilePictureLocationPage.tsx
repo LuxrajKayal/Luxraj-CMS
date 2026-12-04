@@ -53,7 +53,13 @@ function LocationForm({ scope, location, onSaved, onReady, busy }: {
   const matches = location?.repositoryId === scope.repositoryId && location.branch === scope.branch;
   const [folder, setFolder] = useState(() => matches ? location!.folder.split('/') : []);
   const [root, setRoot] = useState(() => initialRoot(matches ? location : null, folder));
-  const [base, setBase] = useState(() => matches ? location?.publicBase ?? '' : '');
+  const savedBase = matches && location?.publicBase ? new URL(location.publicBase) : null;
+  const [origin, setOrigin] = useState(() => savedBase?.origin ?? '');
+  const [basePath, setBasePath] = useState(() => savedBase?.pathname === '/' ? '' : savedBase?.pathname ?? '');
+  const originOnly = publicPictureBase(origin);
+  const base = originOnly && new URL(originOnly).pathname === '/' && !/[?#\\]/.test(basePath) &&
+    !basePath.split('/').some(part => part === '.' || part === '..') ?
+    originOnly + basePath.trim().replace(/^\/+|\/+$/g, '') : '';
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const { directory, error: directoryError } = useFileDirectory(scope, folder);
@@ -81,9 +87,11 @@ function LocationForm({ scope, location, onSaved, onReady, busy }: {
   }
   return <form className="file-location-form" onSubmit={event => void save(event)}>
     <FolderPicker folder={folder} directory={directory} choose={choose} disabled={saving || busy} />
-    <label>Public website URL <input value={base} onChange={event => { onReady?.(false); setBase(event.target.value); }}
-      disabled={saving || busy} maxLength={2048} required placeholder="https://owner.github.io/Website/" /></label>
-    <small>Include the website base path when required (for example /Luxraj-Blog/). Do not include an image or the assets folder.</small>
+    <label>Website origin <input value={origin} onChange={event => { onReady?.(false); setOrigin(event.target.value); }}
+      disabled={saving || busy} maxLength={2048} required placeholder="luxrajkayal.github.io" /></label>
+    <label>Website base path <input value={basePath} onChange={event => { onReady?.(false); setBasePath(event.target.value); }}
+      disabled={saving || busy} maxLength={2048} placeholder="/Luxraj-Blog/" /></label>
+    <small>Change the origin alone to keep the base path. Clear the base path if moving to a website at the domain root. Do not include the assets folder or an image.</small>
     <label>Website publishing root <select value={root} disabled={saving || busy} onChange={event => { onReady?.(false); setRoot(event.target.value); }}>
       <option value="">Repository root</option>
       {folder.slice(0, -1).map((_, index) => { const value = folder.slice(0, index + 1).join('/'); return <option key={value} value={value}>{value}/</option>; })}
@@ -91,7 +99,7 @@ function LocationForm({ scope, location, onSaved, onReady, busy }: {
     <p>Resolved public directory: <code>{prefix || 'Choose a folder and enter the public website URL.'}</code></p>
     <p>Example picture: <code>{prefix ? prefix + 'author1.webp' : '—'}</code></p>
     {location?.publicBase && normalized && normalized !== location.publicBase && <p role="status">Saving changes the website URL for all existing pictures. Their individual relative paths are preserved.</p>}
-    {location && matches && location.folder !== folder.join('/') && <p>Changing the folder affects new uploads. Existing published files are not moved.</p>}
+    {location && matches && (location.folder !== folder.join('/') || (normalized === location.publicBase && prefix !== location.publicPrefix)) && <p>Changing the folder affects new uploads. Existing published files are not moved.</p>}
     <button type="submit" disabled={saving || busy || !directory || !prefix || unchanged}>{location?.publicBase && normalized !== location.publicBase ? 'Apply website URL to all pictures' : 'Save picture location'}</button>
     {(error || directoryError) && <p role="alert">{error || directoryError}</p>}
     {unchanged && <p role="status">Saved destination ready.</p>}

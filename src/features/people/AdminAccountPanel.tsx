@@ -77,11 +77,19 @@ export function AdminPicture({ account, refreshed, manage = false }: { account: 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!preview) return;
+    if (!preview) { setUrl(''); return; }
     const object = URL.createObjectURL(preview);
     setUrl(object);
     return () => URL.revokeObjectURL(object);
   }, [preview]);
+  useEffect(() => {
+    if (!picture || state !== 'pending' || account.profile?.picture_review) return;
+    const controller = new AbortController();
+    memberRequest({ action: 'people_picture', userId: account.id, pictureId: picture }, controller.signal)
+      .then(async result => { const image = await memberFile(result.file); if (!controller.signal.aborted) { setDecoded(false); setPreview(image); } })
+      .catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
+    return () => controller.abort();
+  }, [account.id, account.profile?.picture_review, picture, state]);
   async function run(action: 'view' | 'stage' | 'return') {
     if (!picture) return;
     setBusy(true);
@@ -124,7 +132,7 @@ export function AdminPicture({ account, refreshed, manage = false }: { account: 
   }
   return <section className="people-picture">
     <h3>Profile picture</h3>
-    <PersonAvatar name={account.profile?.full_name ?? account.email} url={account.profile?.approved_picture_url} />
+    <PersonAvatar name={account.profile?.full_name ?? account.email} url={account.profile?.approved_picture_url} previousUrl={account.profile?.previous_picture_url} />
     {account.profile?.approved_picture_url && <><p><a href={account.profile.approved_picture_url} target="_blank" rel="noreferrer">Open public profile picture</a></p>
       <code>{account.profile.approved_picture_url}</code>
       <button type="button" disabled={busy} onClick={() => void verify()}>Verify public picture</button>
