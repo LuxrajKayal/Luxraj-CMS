@@ -8,3 +8,7 @@ verify_jwt = false
 [functions.github-workspace]
 # The function verifies the Supabase user token and role before each operation.
 verify_jwt = false
+
+[functions.cms-chat]
+# Auth and live account permissions are checked on each POST.
+verify_jwt = false

@@ -25,5 +25,5 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check supabase/functions/github-workspace/index.ts supabase/functions/github-connection/index.ts
+      - run: deno check supabase/functions/github-workspace/index.ts supabase/functions/github-connection/index.ts supabase/functions/cms-chat/index.ts
       - run: deno test --allow-env supabase/functions
