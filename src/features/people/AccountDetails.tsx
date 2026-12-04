@@ -3,7 +3,7 @@ import { memberRoles } from '../../../supabase/functions/_shared/member-contract
 
 export const roleName = { author: 'Author', developer: 'Developer', advisor: 'Advisor' };
 
-export function AccountDetails({ fields, update }: { fields: MemberFields; update?(fields: MemberFields): void }) {
+export function AccountDetails({ fields, update, hideEmail=false }: { fields: MemberFields; update?(fields: MemberFields): void; hideEmail?:boolean }) {
   function change<K extends keyof MemberFields>(key: K, value: MemberFields[K]) {
     update?.({ ...fields, [key]: value });
   }
@@ -21,7 +21,7 @@ export function AccountDetails({ fields, update }: { fields: MemberFields; updat
     </select> : <input readOnly value={roleName[fields.role]} />}</label>
     <label>User description<textarea value={fields.description} readOnly={!update} maxLength={4000}
       onChange={event => change('description', event.target.value)} /></label>
-    <label>Login email<input type="email" value={fields.email} readOnly={!update} required maxLength={254}
-      onChange={event => change('email', event.target.value)} /></label>
+    {!hideEmail&&<label>Login email<input type="email" value={fields.email} readOnly={!update} required maxLength={254}
+      onChange={event => change('email', event.target.value)} /></label>}
   </div>;
 }
