@@ -103,3 +103,5 @@
   .website-file-entries.is-list .website-file-entry { grid-template-columns: 1.3rem minmax(0,1fr); }
   .website-file-head span:last-child, .website-file-entries.is-list small { display: none; }
 }
+
+.website-image-thumb{width:68px;height:68px;object-fit:contain;background:#f1f5f9;border-radius:4px}.website-explorer .folder-icon{fill:#f5cf66;stroke:#bc8c2d}.website-explorer .website-file-entries.is-grid .website-file-entry{min-height:8rem}

@@ -1,10 +1,10 @@
 import { positiveId } from '../github-connection/github.ts';
 import { filePath, gitBlobSha } from '../_shared/file-bytes.ts';
 import type { Selection } from '../_shared/workspace-contracts.ts';
-import type { DraftLink } from '../_shared/member-contracts.ts';
+import { picturePublicUrl, type DraftLink } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
 import { isBranch, isCommit, WorkspaceError, type WorkspaceGit } from './git.ts';
-import { profileAssetUrl, publicPrefix, toStored, validateFile, type FileDrafts } from './file-drafts.ts';
+import { publicPrefix, toStored, validateFile, type FileDrafts } from './file-drafts.ts';
 
 const actions = new Set(['file_manager_tree', 'file_inspect', 'file_save', 'file_drafts', 'file_comparison',
   'profile_picture_location', 'save_profile_picture_location', 'profile_picture_stage', 'verify_profile_picture']);
@@ -72,7 +72,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
   const fileScope = { ...scope, path: target };
   const location = profile ? await files.location() : null;
   if (profile && (!location || location.repositoryId !== repository.id || location.branch !== branch ||
-      location.folder !== segments.slice(0, -1).join('/') || !/\.webp$/i.test(segments.at(-1)!))) {
+      !picturePublicUrl(location, target) || !/\.webp$/i.test(segments.at(-1)!))) {
     throw new WorkspaceError('invalid_profile_destination', 422);
   }
   switch (action) {
@@ -110,7 +110,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
         if (approved.sha256 !== payload.sha256 || !/\.webp$/i.test(filename)) {
           throw new WorkspaceError('picture_review_stale', 409);
         }
-        return { pictureId: body.pictureId, pictureUrl: profileAssetUrl(location.publicPrefix, filename) };
+        return { pictureId: body.pictureId, pictureUrl: picturePublicUrl(location, target) };
       }
       const link = await validateLink();
       const inspected = await git.fileTarget(repository, branch, segments, commit as string);
@@ -149,7 +149,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
         throw new WorkspaceError('file_integrity', 409);
       }
       await check();
-      return { url: profileAssetUrl(location!.publicPrefix, segments.at(-1)!), sha256: row.file_digest, committedSha: row.committed_sha };
+      return { url: picturePublicUrl(location!, target), sha256: row.file_digest, committedSha: row.committed_sha };
     }
   }
 }

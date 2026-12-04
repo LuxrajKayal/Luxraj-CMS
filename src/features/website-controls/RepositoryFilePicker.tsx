@@ -1,25 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronRight, File, FileCode, Folder, FolderOpen, Grid2X2, List, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronRight, File, FileCode, Folder, FolderOpen, Grid2X2, List, X } from 'lucide-react';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import type { FileScope } from '../file-manager/FileDestination';
 import { workspaceError, workspaceRequest, type Directory } from '../workspace/api';
 
 type Props = {
   scope: FileScope; label: string; htmlOnly?: boolean; multiple?: boolean;
-  destination?: string; hint?: string; errorMessage?: string; disabled?: boolean;
+  destination?: string; initialPath?: string; folderOnly?: boolean; imageOnly?: boolean; imageUrl?(path:string):string; hint?: string; errorMessage?: string; disabled?: boolean;
   onPick(paths: string[]): void | Promise<void>; onCancel(): void;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, hint, errorMessage, disabled, onPick, onCancel }: Props) {
-  const initialFolder = destination?.split('/').slice(0, -1).join('/') ?? '';
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel }: Props) {
+  const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['', ...initialFolder.split('/').filter(Boolean).map((_, i) => initialFolder.split('/').slice(0, i + 1).join('/'))]));
   const [selected, setSelected] = useState<string[]>([]);
   const [filename, setFilename] = useState(destination?.split('/').at(-1) ?? '');
   const [search, setSearch] = useState('');
-  const [view, setView] = useState<'list' | 'grid'>('list');
+  const [view, setView] = useState<'list' | 'grid'>(imageOnly || folderOnly ? 'grid' : 'list');
+  const [back,setBack]=useState<string[]>([]), [forward,setForward]=useState<string[]>([]);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -64,8 +65,9 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
     return () => controller.abort();
   }, [repositoryId, branch, folder, retry]);
 
-  function navigate(path: string) {
+  function navigate(path: string, record = true) {
     if (disabled || !filePath(path ? path.split('/') : [])) return;
+    if(record && path!==folder){setBack(h=>[...h,folder]);setForward([]);}
     setFolder(path);
     setSearch('');
     if (!multiple) setSelected([]);
@@ -88,14 +90,14 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
   }
   const join = (name: string) => folder ? folder + '/' + name : name;
   const visible = (directory?.entries ?? [])
-    .filter(entry => (entry.kind === 'folder' || (entry.kind === 'file' && (!htmlOnly || /\.html$/i.test(entry.name)))) &&
+    .filter(entry => (entry.kind === 'folder' || (entry.kind === 'file' && !folderOnly && (!htmlOnly || /\.html$/i.test(entry.name)) && (!imageOnly || /\.(webp|png|jpe?g|gif|avif)$/i.test(entry.name)))) &&
       entry.name.toLowerCase().includes(search.toLowerCase()))
     .slice().sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1);
   const target = join(filename);
-  const valid = isDestination ? !!filename && filePath([filename]) && filePath(target.split('/')) && !!directory &&
+  const valid = folderOnly ? !!directory && !!folder : isDestination ? !!filename && filePath([filename]) && filePath(target.split('/')) && !!directory &&
     !directory.entries.some(entry => entry.kind === 'folder' && entry.name === filename) : selected.length > 0;
   function confirm() {
-    if (!disabled && valid) void onPick(isDestination ? [target] : selected);
+    if (!disabled && valid) void onPick(folderOnly ? [folder] : isDestination ? [target] : selected);
   }
   function tree(path: string, depth = 0) {
     const children = cache[path]?.entries.filter(entry => entry.kind === 'folder') ?? [];
@@ -118,6 +120,8 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       <button type="button" className="website-icon-button" disabled={disabled} aria-label="Close file explorer" onClick={onCancel}><X size={20} /></button>
     </header>
     <div className="website-explorer-tools">
+      <button type="button" disabled={!back.length||disabled} aria-label="Back" onClick={()=>{setForward(h=>[...h,folder]);navigate(back.at(-1)!,false);setBack(h=>h.slice(0,-1));}}><ArrowLeft size={17}/></button>
+      <button type="button" disabled={!forward.length||disabled} aria-label="Forward" onClick={()=>{setBack(h=>[...h,folder]);navigate(forward.at(-1)!,false);setForward(h=>h.slice(0,-1));}}><ArrowRight size={17}/></button>
       <button type="button" disabled={!folder || disabled} aria-label="Up one folder" onClick={() => navigate(folder.split('/').slice(0, -1).join('/'))}><ArrowUp size={17} /></button>
       <nav aria-label="Folder path" className="website-breadcrumb"><button type="button" disabled={disabled} onClick={() => navigate('')}>Root</button>
         {folder.split('/').filter(Boolean).map((name, i) => <span key={i}><ChevronRight size={14} /><button type="button" disabled={disabled} onClick={() => navigate(folder.split('/').slice(0, i + 1).join('/'))}>{name}</button></span>)}
@@ -147,17 +151,17 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
               aria-pressed={isFolder ? undefined : selected.includes(path)}
               onClick={() => isFolder ? navigate(path) : selectFile(path)}
               onDoubleClick={() => { if (!isFolder && !multiple && !isDestination && !disabled) void onPick([path]); }}>
-              <Icon className={isFolder ? 'folder-icon' : ''} size={view === 'grid' ? 34 : 19} /><span>{entry.name}</span><small>{type}</small>
+              {!isFolder && imageOnly && imageUrl?.(path) && view==='grid' ? <img className="website-image-thumb" src={imageUrl(path)} loading="lazy" alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.visibility='hidden';}}/> : <Icon className={isFolder ? 'folder-icon' : ''} size={view === 'grid' ? 34 : 19} />}<span>{entry.name}</span><small>{type}</small>
             </button>;
           })}
         </div>
       </section>
     </div>
     <footer className="website-explorer-footer">
-      {isDestination ? <label>File name <input value={filename} onChange={event => setFilename(event.target.value)} disabled={disabled} /></label> :
+      {folderOnly ? <div className="website-selected"><strong>Selected folder</strong><span>{folder || '/'}</span></div> : isDestination ? <label>File name <input value={filename} onChange={event => setFilename(event.target.value)} disabled={disabled} /></label> :
         <div className="website-selected"><strong>{selected.length} selected</strong>{selected.map(path => <span key={path}>{path}{multiple && <button type="button" disabled={disabled} aria-label={'Remove ' + path} onClick={() => setSelected(current => current.filter(value => value !== path))}><X size={13} /></button>}</span>)}</div>}
       <div className="website-explorer-actions"><button type="button" disabled={disabled} onClick={onCancel}>Cancel</button>
-        <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{isDestination ? 'Use destination' : 'Open'}</button></div>
+        <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open'}</button></div>
     </footer>
   </dialog>, document.body);
 }

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
-import { memberRoles, pictureFilename, type Assignment, type MemberFields, type MemberOutput, type MemberProfile, type MemberRequest } from '../_shared/member-contracts.ts';
+import { memberRoles, pictureFilename, picturePublicUrl, type Assignment, type MemberFields, type MemberOutput, type MemberProfile, type MemberRequest } from '../_shared/member-contracts.ts';
 import { filePath, decodeBytes, sha256 } from '../_shared/file-bytes.ts';
 import { positiveId } from '../github-connection/github.ts';
 import { isBranch, isCommit, WorkspaceError, type WorkspaceGit } from './git.ts';
@@ -31,7 +31,7 @@ export type MemberDependencies = {
     checkConnection(): Promise<void>;
   }>;
   stagePicture(body: Record<string, unknown>, id: string): Promise<object | undefined>;
-  pictureLocation(): Promise<{ repositoryId: number; branch: string; folder: string; publicPrefix: string } | null>;
+  pictureLocation(): Promise<{ repositoryId: number; branch: string; folder: string; publicPrefix: string; publicBase?: string } | null>;
 };
 
 function value<T>(result: { data: T; error: { message: string } | null }): T {
@@ -216,7 +216,7 @@ export function createMembers(client: SupabaseClient) {
       }
     }
   }
-  async function stagePicture(userId: string, pictureId: string, actor: string, deps: MemberDependencies, filename?: string, replaceBlob?: string) {
+  async function stagePicture(userId: string, pictureId: string, actor: string, deps: MemberDependencies, filename?: string, replaceBlob?: string, destinationPath?: string) {
     const file = await pendingPicture(userId, pictureId);
     const location = await deps.pictureLocation();
     if (!location) throw new WorkspaceError('invalid_profile_destination', 422);
@@ -225,7 +225,8 @@ export function createMembers(client: SupabaseClient) {
     const commit = await git.requireBranch(repo, branch);
     const name = filename ?? pictureFilename(userId, pictureId);
     if (!filePath([name]) || !/\.webp$/i.test(name) || (replaceBlob !== undefined && !isCommit(replaceBlob))) throw bad();
-    const path = [...folder.split('/'), name];
+    const path = destinationPath ? destinationPath.split('/') : [...folder.split('/'), name];
+    if (!filePath(path) || path.at(-1) !== name || !picturePublicUrl(location, path.join('/'))) throw bad();
     const inspected = await git.fileTarget(repo, branch, path, commit);
     if (inspected.blob !== (replaceBlob ?? null)) throw new WorkspaceError('commit_file_conflict', 409, { path: path.join('/') });
     return await deps.stagePicture({ action: 'profile_picture_stage', repositoryId, branch, commit, originalBlob: inspected.blob,
@@ -424,16 +425,15 @@ export function createMembers(client: SupabaseClient) {
           target: body.userId, file: body.file.id, file_name: body.file.name,
           content_type: payload.mime, payload: body.file.contents, checksum: payload.sha256,
         }));
-        return await stagePicture(body.userId, pictureId as string, actor, deps, body.filename, body.replaceBlob);
+        return await stagePicture(body.userId, pictureId as string, actor, deps, body.filename, body.replaceBlob, body.destinationPath);
       }
       case 'people_assign_picture': {
         if (!validId(body.userId) || !validPath(body.path) || !/\.(webp|png|jpe?g|gif|avif)$/i.test(body.path)) throw bad();
         const target = await requireMember(body.userId);
         if (target.picture_state === 'pending' || target.picture_review) throw new WorkspaceError('picture_review_stale', 409);
         const location = await deps.pictureLocation();
-        if (!location || !body.path.startsWith(location.folder + '/')) throw new WorkspaceError('invalid_profile_destination', 422);
-        const relative = body.path.slice(location.folder.length + 1);
-        const publicUrl = new URL(relative.split('/').map(encodeURIComponent).join('/'), location.publicPrefix).href;
+        const publicUrl = location ? picturePublicUrl(location, body.path) : '';
+        if (!location || !publicUrl) throw new WorkspaceError('invalid_profile_destination', 422);
         if (publicUrl !== body.expectedUrl) throw new WorkspaceError('picture_review_stale', 409);
         const { repo, git, remote } = await repository(location.repositoryId, deps);
         const commit = await git.requireBranch(repo, location.branch);
@@ -460,7 +460,7 @@ export function createMembers(client: SupabaseClient) {
         return { saved: true };
       }
       case 'people_stage_picture':
-        return await stagePicture(body.userId, body.pictureId, actor, deps, body.filename, body.replaceBlob);
+        return await stagePicture(body.userId, body.pictureId, actor, deps, body.filename, body.replaceBlob, body.destinationPath);
     }
   }
   return { member, admin, pendingPicture, validateSubmission, submissionFileRow };

@@ -1,4 +1,4 @@
-import type { FilePayload, StoredFile, WebsiteLaunch } from './workspace-contracts.ts';
+import type { FilePayload, StoredFile, WebsiteLaunch, ProfilePictureLocation } from './workspace-contracts.ts';
 
 export const memberRoles = ['author', 'developer', 'advisor'] as const;
 export type MemberRole = typeof memberRoles[number];
@@ -22,6 +22,23 @@ export type Submission = { id: string; task_id: string; user_id: string; role: M
 export type MemberHome = { profile: MemberProfile; apps: MemberApp[]; tasks: MemberTask[]; drafts: MemberFile[]; links?: { task_id: string; file_id: string }[]; draftBytes?: number; draftCount?:number; counts?:Partial<Record<TaskState,number>> };
 export type DraftLink = { submissionId: string } | { pictureId: string; pictureUrl: string };
 export const pictureFilename = (user: string, picture: string) => user + '-' + picture + '.webp';
+
+// Resolve paths only within the publishing root inferred from the centrally saved mapping.
+export function picturePublicUrl(location: Pick<ProfilePictureLocation,'folder'|'publicPrefix'|'publicBase'>, path: string): string {
+  const parts = path.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..' || /[\\\\\x00]/.test(part))) return '';
+  const folder = location.folder.split('/');
+  if (location.publicBase) {
+    for (let i=0; i<folder.length; i++) {
+      const suffix = folder.slice(i).map(encodeURIComponent).join('/') + '/';
+      if (location.publicBase + suffix !== location.publicPrefix) continue;
+      if (parts.length <= i || !folder.slice(0,i).every((part,j)=>part===parts[j])) return '';
+      return location.publicBase + parts.slice(i).map(encodeURIComponent).join('/');
+    }
+  }
+  if (!path.startsWith(location.folder + '/')) return '';
+  return location.publicPrefix + parts.slice(folder.length).map(encodeURIComponent).join('/');
+}
 
 export type MemberCalls = {
   member_home: [{ section?: 'profile' | 'dashboard' | 'tasks' | 'drafts' | 'workstation' }, MemberHome];
@@ -54,10 +71,10 @@ export type MemberCalls = {
   people_submission_file: [{ submissionId: string; fileId: string }, { file: MemberOutput; taskId: string }];
   people_picture: [{ userId: string; pictureId: string }, { file: MemberOutput }];
   people_return_picture: [{ userId: string; pictureId: string; comment: string }, { saved: true }];
-  people_upload_picture: [{ userId: string; file: MemberOutput; filename?: string; replaceBlob?: string }, { draft: StoredFile }];
+  people_upload_picture: [{ userId: string; file: MemberOutput; filename?: string; destinationPath?: string; replaceBlob?: string }, { draft: StoredFile }];
   people_assign_picture: [{ userId: string; path: string; expectedUrl: string }, { saved: true }];
   people_remove_picture: [{ userId: string }, { saved: true }];
-  people_stage_picture: [{ userId: string; pictureId: string; filename?: string; replaceBlob?: string }, { draft: StoredFile }];
+  people_stage_picture: [{ userId: string; pictureId: string; filename?: string; destinationPath?: string; replaceBlob?: string }, { draft: StoredFile }];
 };
 
 export type MemberRequest = { [K in keyof MemberCalls]: { action: K } & MemberCalls[K][0] }[keyof MemberCalls];

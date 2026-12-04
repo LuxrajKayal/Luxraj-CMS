@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ProfilePictureLocation } from '../../../supabase/functions/_shared/workspace-contracts';
-import { FolderPicker, useFileDirectory, type FileScope } from '../file-manager/FileDestination';
+import { useFileDirectory, type FileScope } from '../file-manager/FileDestination';
 import { memberRequest, workspaceError, workspaceRequest, type Workspace } from '../workspace/api';
 import { useWorkspace } from '../workspace/WorkspaceLayout';
 import '../file-manager/file-manager.css';
+import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
+import '../website-controls/website-controls.css';
 
 export function publicPictureBase(value: string) {
   try {
@@ -52,6 +54,7 @@ function LocationForm({ scope, location, onSaved, onReady, busy }: {
 }) {
   const matches = location?.repositoryId === scope.repositoryId && location.branch === scope.branch;
   const [folder, setFolder] = useState(() => matches ? location!.folder.split('/') : []);
+  const [browse,setBrowse]=useState(false);
   const [root, setRoot] = useState(() => initialRoot(matches ? location : null, folder));
   const savedBase = matches && location?.publicBase ? new URL(location.publicBase) : null;
   const [origin, setOrigin] = useState(() => savedBase?.origin ?? '');
@@ -86,7 +89,8 @@ function LocationForm({ scope, location, onSaved, onReady, busy }: {
     finally { setSaving(false); }
   }
   return <form className="file-location-form" onSubmit={event => void save(event)}>
-    <FolderPicker folder={folder} directory={directory} choose={choose} disabled={saving || busy} />
+    <section className="picture-location-group"><h3>Publication destination</h3><div className="people-toolbar"><code>{folder.join('/') || '/'}</code><button type="button" disabled={saving||busy} onClick={()=>setBrowse(true)}>Browse folders</button></div>
+    {browse&&<RepositoryFilePicker scope={scope} label="Choose profile picture folder" initialPath={folder.join('/')} folderOnly onPick={paths=>{choose(paths[0].split('/'));setBrowse(false);}} onCancel={()=>setBrowse(false)}/>}</section>
     <label>Website origin <input value={origin} onChange={event => { onReady?.(false); setOrigin(event.target.value); }}
       disabled={saving || busy} maxLength={2048} required placeholder="luxrajkayal.github.io" /></label>
     <label>Website base path <input value={basePath} onChange={event => { onReady?.(false); setBasePath(event.target.value); }}
