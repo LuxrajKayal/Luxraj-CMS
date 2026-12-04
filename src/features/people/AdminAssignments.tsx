@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
 import type { Assignment } from '../../../supabase/functions/_shared/member-contracts';
 import type { WebsiteControl } from '../../../supabase/functions/_shared/workspace-contracts';
 import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
@@ -48,6 +47,7 @@ export function AdminAssignments({ userId }: { userId: string }) {
     return () => request.abort();
   }, []);
 
+  async function selectWorkspace(repositoryId:number,branch?:string){setWorking(true);setError('');try{if(!await confirm('Switch the active repository workspace? Saved drafts are kept.'))return;const next=await workspaceRequest({action:'select',repositoryId,branch});setWorkspace(next);if(next.selection?.branch){const data=await workspaceRequest({action:'website_list',repositoryId:next.selection.repositoryId,branch:next.selection.branch});setControls(data.controls);}else setControls([]);}catch(e){setError(workspaceError(e));}finally{setWorking(false);}}
   function clear() { setEditing(null); setApplication(''); setName(''); setInputs(''); setFormOpen(false); }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,7 +77,7 @@ export function AdminAssignments({ userId }: { userId: string }) {
     finally { setWorking(false); }
   }
   return <section className="people-panel">
-    <h2>Application assignments</h2><button type="button" className="people-primary" disabled={!selection?.branch||working} onClick={()=>{clear();setFormOpen(true);}}>Assign application</button>
+    <h2>Application assignments</h2><button type="button" className="people-primary" disabled={!workspace||working} onClick={()=>{clear();setFormOpen(true);}}>Assign application</button>
     {!apps.length && <p>No applications are assigned. The Workstation is disabled.</p>}
     {apps.map(app => {
       return <article className="people-item" key={app.id}>
@@ -89,12 +89,11 @@ export function AdminAssignments({ userId }: { userId: string }) {
         </div>
       </article>;
     })}
-    <p><Link to="/repositories">{scope ? 'Change repository or branch' : 'Select a repository and branch'}</Link>
-      {repository && scope ? ' · ' + repository.name + ' / ' + scope.branch : ''}</p>
+    {formOpen&&workspace&&<div className="people-form-grid"><label>Repository<select disabled={working||!!editing} value={selection?.repositoryId??''} onChange={e=>void selectWorkspace(Number(e.target.value))}><option value="">Choose repository</option>{workspace.repositories.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label><label>Branch<select disabled={working||!selection||!!editing} value={selection?.branch??''} onChange={e=>void selectWorkspace(selection!.repositoryId,e.target.value)}><option value="">Choose branch</option>{workspace.branches.map(b=><option key={b}>{b}</option>)}</select></label>{editing&&!browsingAllowed&&scope&&<button disabled={working} onClick={()=>void selectWorkspace(scope.repositoryId,scope.branch)}>Use assignment repository and branch</button>}</div>}
     {formOpen && scope && <form onSubmit={event => void save(event)}>
       <h3>{editing ? 'Modify application assignment' : 'Assign an HTML application'}</h3>
       <p><strong>Assignment target:</strong> {repository?.name} / {scope.branch}</p>
-      {!browsingAllowed && <p>Editing the original scope. Switch the repository workspace to this target to browse files. Saving does not change the target.</p>}
+      {!browsingAllowed && <p>Editing the original scope. Use the assignment repository and branch above to browse files. Saving does not change the target.</p>}
       {browsingAllowed && !!controls.length && <label>Use a registered control<select value="" onChange={event => {
         const control = controls.find(item => item.id === event.target.value);
         if (control) { setName(control.name); setApplication(control.application); setInputs(control.inputs.join('\n')); }
