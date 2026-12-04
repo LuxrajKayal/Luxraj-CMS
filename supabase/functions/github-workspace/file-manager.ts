@@ -1,7 +1,7 @@
 import { positiveId } from '../github-connection/github.ts';
 import { filePath, gitBlobSha } from '../_shared/file-bytes.ts';
 import type { Selection } from '../_shared/workspace-contracts.ts';
-import { pictureFilename, type DraftLink } from '../_shared/member-contracts.ts';
+import type { DraftLink } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
 import { isBranch, isCommit, WorkspaceError, type WorkspaceGit } from './git.ts';
 import { profileAssetUrl, publicPrefix, toStored, validateFile, type FileDrafts } from './file-drafts.ts';
@@ -106,8 +106,8 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
         if (!location || action !== 'profile_picture_stage' || typeof body.pictureActor !== 'string' ||
             typeof body.pictureId !== 'string' || !deps.members) throw new WorkspaceError('member_invalid', 400);
         const approved = await deps.members.pendingPicture(body.pictureActor, body.pictureId);
-        const filename = pictureFilename(body.pictureActor, body.pictureId);
-        if (approved.sha256 !== payload.sha256 || segments.at(-1) !== filename || originalBlob !== null) {
+        const filename = segments.at(-1)!;
+        if (approved.sha256 !== payload.sha256 || !/\.webp$/i.test(filename)) {
           throw new WorkspaceError('picture_review_stale', 409);
         }
         return { pictureId: body.pictureId, pictureUrl: profileAssetUrl(location.publicPrefix, filename) };

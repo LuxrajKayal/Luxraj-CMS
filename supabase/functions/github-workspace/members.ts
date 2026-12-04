@@ -12,7 +12,7 @@ const submissions = 'cms_task_submissions';
 const files = 'cms_member_files';
 const profileFields = 'user_id,full_name,birth_date,gender,qualifications,role,description,picture_state,pending_picture,approved_picture_url,previous_picture_url,picture_comment,picture_review,disabled,onboarding_completed';
 const assigneeFields = 'id,name,repository_id,branch,application,inputs';
-const fileFields = 'id,name,mime,created_at';
+const fileFields = 'id,name,mime,created_at,application_id,size_bytes';
 const taskFields = 'id,user_id,task_type,description,status,comment,submission_id,created_at,active_review,commit_sha,commit_repository,commit_branch,force_completed_at,force_completion_reason';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const taskIdPattern = /^TSK-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}$/;
@@ -152,7 +152,7 @@ export function createMembers(client: SupabaseClient) {
         return { deleted: true };
       case 'member_home': {
         const section = body.section;
-        const tasksNeeded = !section || ['dashboard','tasks','workstation'].includes(section);
+        const tasksNeeded = !section || ['dashboard','tasks','workstation','drafts'].includes(section);
         const draftsNeeded = !section || ['tasks','workstation','drafts'].includes(section);
         const [apps, work, drafts, links, stats] = await Promise.all([
           paginate((a, b) => client.from(assignments).select('id,name').eq('user_id', actor).order('id').range(a, b)),
@@ -202,21 +202,34 @@ export function createMembers(client: SupabaseClient) {
         await assignment(actor, body.appId);
         return { file };
       }
+      case 'member_upload_draft': {
+        if (!body.file || !validId(body.file.id) || !filePath([body.file.name]) ||
+          (body.taskId !== undefined && !taskIdPattern.test(body.taskId))) throw bad();
+        const payload = await validateFile(body.file);
+        return { id: value(await client.rpc('cms_save_manual_work', { actor, file: body.file.id,
+          file_name: body.file.name, content_type: payload.mime, payload: body.file.contents,
+          checksum: payload.sha256, task_key: body.taskId ?? null })) };
+      }
       case 'member_submit': {
         if (!taskIdPattern.test(body.taskId) || !Array.isArray(body.files) || !body.files.length || !body.files.every(validId)) throw bad();
         return { id: value(await client.rpc('cms_submit_task', { actor, task_key: body.taskId, file_ids: body.files })) };
       }
     }
   }
-  async function stagePicture(userId: string, pictureId: string, actor: string, deps: MemberDependencies) {
+  async function stagePicture(userId: string, pictureId: string, actor: string, deps: MemberDependencies, filename?: string, replaceBlob?: string) {
     const file = await pendingPicture(userId, pictureId);
     const location = await deps.pictureLocation();
     if (!location) throw new WorkspaceError('invalid_profile_destination', 422);
     const { repositoryId, branch, folder } = location;
     const { repo, git } = await repository(repositoryId, deps);
     const commit = await git.requireBranch(repo, branch);
-    return await deps.stagePicture({ action: 'profile_picture_stage', repositoryId, branch, commit, originalBlob: null,
-      path: [...folder.split('/'), pictureFilename(userId, pictureId)], ...file, pictureActor: userId, pictureId }, actor);
+    const name = filename ?? pictureFilename(userId, pictureId);
+    if (!filePath([name]) || !/\.webp$/i.test(name) || (replaceBlob !== undefined && !isCommit(replaceBlob))) throw bad();
+    const path = [...folder.split('/'), name];
+    const inspected = await git.fileTarget(repo, branch, path, commit);
+    if (inspected.blob !== (replaceBlob ?? null)) throw new WorkspaceError('commit_file_conflict', 409, { path: path.join('/') });
+    return await deps.stagePicture({ action: 'profile_picture_stage', repositoryId, branch, commit, originalBlob: inspected.blob,
+      path, ...file, pictureActor: userId, pictureId }, actor);
   }
   async function admin(body: MemberRequest, actor: string, deps: MemberDependencies) {
     switch (body.action) {
@@ -411,7 +424,28 @@ export function createMembers(client: SupabaseClient) {
           target: body.userId, file: body.file.id, file_name: body.file.name,
           content_type: payload.mime, payload: body.file.contents, checksum: payload.sha256,
         }));
-        return await stagePicture(body.userId, pictureId as string, actor, deps);
+        return await stagePicture(body.userId, pictureId as string, actor, deps, body.filename, body.replaceBlob);
+      }
+      case 'people_assign_picture': {
+        if (!validId(body.userId) || !validPath(body.path) || !/\.(webp|png|jpe?g|gif|avif)$/i.test(body.path)) throw bad();
+        const target = await requireMember(body.userId);
+        if (target.picture_state === 'pending' || target.picture_review) throw new WorkspaceError('picture_review_stale', 409);
+        const location = await deps.pictureLocation();
+        if (!location || !body.path.startsWith(location.folder + '/')) throw new WorkspaceError('invalid_profile_destination', 422);
+        const relative = body.path.slice(location.folder.length + 1);
+        const publicUrl = new URL(relative.split('/').map(encodeURIComponent).join('/'), location.publicPrefix).href;
+        if (publicUrl !== body.expectedUrl) throw new WorkspaceError('picture_review_stale', 409);
+        const { repo, git, remote } = await repository(location.repositoryId, deps);
+        const commit = await git.requireBranch(repo, location.branch);
+        const inspected = await git.fileTarget(repo, location.branch, body.path.split('/'), commit);
+        if (!inspected.blob) throw missing();
+        await remote.checkConnection();
+        if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
+        if (JSON.stringify(await deps.pictureLocation()) !== JSON.stringify(location)) throw new WorkspaceError('picture_review_stale', 409);
+        const changed = value(await client.from(profiles).update({ approved_picture_url: publicUrl, picture_state: 'published', picture_comment: '', pending_picture: null })
+          .eq('user_id',body.userId).eq('disabled',false).eq('picture_state',target.picture_state).is('picture_review',null).select('user_id').maybeSingle());
+        if (!changed) throw new WorkspaceError('picture_review_stale', 409);
+        return { saved:true };
       }
       case 'people_remove_picture': {
         if (!validId(body.userId)) throw bad();
@@ -426,7 +460,7 @@ export function createMembers(client: SupabaseClient) {
         return { saved: true };
       }
       case 'people_stage_picture':
-        return await stagePicture(body.userId, body.pictureId, actor, deps);
+        return await stagePicture(body.userId, body.pictureId, actor, deps, body.filename, body.replaceBlob);
     }
   }
   return { member, admin, pendingPicture, validateSubmission, submissionFileRow };

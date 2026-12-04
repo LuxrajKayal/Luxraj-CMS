@@ -11,7 +11,7 @@ export type MemberAccount = { id: string; email: string; profile: MemberProfile 
 export type MemberFields = Pick<MemberProfile, 'full_name' | 'birth_date' | 'gender' | 'qualifications' | 'role' | 'description'> & { email: string };
 export type MemberApp = { id: string; name: string };
 export type Assignment = MemberApp & { repository_id: number; branch: string; application: string; inputs: string[] };
-export type MemberFile = { id: string; name: string; mime: string; created_at: string };
+export type MemberFile = { id: string; name: string; mime: string; created_at: string; application_id?: string | null; size_bytes?: number };
 export type MemberOutput = Pick<FilePayload, 'size' | 'mime' | 'sha256' | 'contents'> & { id: string; name: string };
 export type TaskState = 'pending' | 'working' | 'finished' | 'submitted' | 'returned' | 'rejected' | 'terminated' | 'completed';
 export type MemberTask = { id: string; user_id: string; task_type: string; description: string; status: TaskState;
@@ -35,6 +35,7 @@ export type MemberCalls = {
   member_input: [{ appId: string; commit: string; path: string }, { file: FilePayload }];
   member_draft_input: [{ appId: string; fileId: string }, { file: MemberOutput }];
   member_save: [{ appId: string | null; file: MemberOutput }, { id: string }];
+  member_upload_draft: [{ file: MemberOutput; taskId?: string }, { id: string }];
   member_submit: [{ taskId: string; files: string[] }, { id: string }];
   people_list: [{page?:number;search?:string;role?:string}, { accounts: MemberAccount[];total?:number }];
   people_save: [{ id?: string; fields: MemberFields; password?: string }, { id: string }];
@@ -53,9 +54,10 @@ export type MemberCalls = {
   people_submission_file: [{ submissionId: string; fileId: string }, { file: MemberOutput; taskId: string }];
   people_picture: [{ userId: string; pictureId: string }, { file: MemberOutput }];
   people_return_picture: [{ userId: string; pictureId: string; comment: string }, { saved: true }];
-  people_upload_picture: [{ userId: string; file: MemberOutput }, { draft: StoredFile }];
+  people_upload_picture: [{ userId: string; file: MemberOutput; filename?: string; replaceBlob?: string }, { draft: StoredFile }];
+  people_assign_picture: [{ userId: string; path: string; expectedUrl: string }, { saved: true }];
   people_remove_picture: [{ userId: string }, { saved: true }];
-  people_stage_picture: [{ userId: string; pictureId: string }, { draft: StoredFile }];
+  people_stage_picture: [{ userId: string; pictureId: string; filename?: string; replaceBlob?: string }, { draft: StoredFile }];
 };
 
 export type MemberRequest = { [K in keyof MemberCalls]: { action: K } & MemberCalls[K][0] }[keyof MemberCalls];
