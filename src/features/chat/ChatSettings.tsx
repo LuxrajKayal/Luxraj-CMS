@@ -1,0 +1,18 @@
+import { useEffect,useState } from 'react';
+import { chatRequest,chatError,sizeLabel,type Permission,type Storage } from './chatApi';
+import './chat.css';
+export function ChatPermissionPanel({userId}:{userId:string}){
+ const [value,setValue]=useState<Permission|null>(null),[saved,setSaved]=useState<Permission|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ useEffect(()=>{const c=new AbortController();void chatRequest<Permission>('permissions',{userId},c.signal).then(v=>{if(!c.signal.aborted){setValue(v);setSaved(v);}}).catch(e=>{if(!c.signal.aborted)setError(chatError(e));});return()=>c.abort();},[userId]);
+ async function save(){if(!value)return;setBusy(true);setError('');setNotice('');try{const r=await chatRequest<Permission>('save_permissions',{userId,...value});setValue(r);setSaved(r);setNotice('Communication permissions saved.');}catch(e){setError(chatError(e));}finally{setBusy(false);}}
+ return <section className="people-panel chat-settings"><h2>Communication permissions</h2><p>Control independent Chat access. Super Admin can review all workplace conversations.</p>
+ {value?<>{([['enabled','Chat access'],['peer','Member-to-member communication'],['groups','Group participation'],['createGroups','Create groups']] as const).map(([key,label])=><label key={key} className="chat-setting"><span>{label}</span><input type="checkbox" checked={value[key]} disabled={busy||key!=='enabled'&&!value.enabled||key==='createGroups'&&(!value.groups||!value.peer)} onChange={e=>setValue(v=>v?{...v,[key]:e.target.checked,...(key==='groups'&&!e.target.checked?{createGroups:false}:{})}:v)}/></label>)}<button className="people-primary" disabled={busy||JSON.stringify(saved)===JSON.stringify(value)} onClick={()=>void save()}>Save communication permissions</button></>:!error&&<p role="status">Loading communication permissions…</p>}
+ {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}</section>;
+}
+export function ChatStorageSettings(){
+ const [value,setValue]=useState<Storage|null>(null),[quota,setQuota]=useState(100),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ async function load(){const r=await chatRequest<Storage>('storage');setValue(r);setQuota(r.quotaMb);}
+ useEffect(()=>{void load().catch(e=>setError(chatError(e)));},[]);
+ async function action(clean:boolean){setBusy(true);setError('');setNotice('');try{if(clean){const r=await chatRequest<{removed:number;remaining:number}>('cleanup');setNotice('Removed '+r.removed+' abandoned or deleted uploads; '+r.remaining+' awaiting cleanup.');}else{await chatRequest('save_storage',{quotaMb:quota});setNotice('Chat storage allocation saved.');}await load();}catch(e){setError(chatError(e));}finally{setBusy(false);}}
+ return <section className="storage-card chat-settings"><h3>Chat attachments</h3><p>Separate allocation for private communication files. Maximum 8 MiB per file.</p>{value&&<><label>Chat allocation (MB)<input type="number" min={1} max={200} value={quota} onChange={e=>setQuota(Number(e.target.value))}/></label><dl><dt>Used or reserved</dt><dd>{sizeLabel(value.usedBytes)}</dd><dt>Saved allocation</dt><dd>{value.quotaMb} MB</dd><dt>Remaining</dt><dd>{sizeLabel(Math.max(0,value.quotaMb*1000000-value.usedBytes))}</dd></dl><div className="workspace-actions"><button disabled={busy||quota===value.quotaMb||!Number.isInteger(quota)||quota<1||quota>200} onClick={()=>void action(false)}>Save chat allocation</button><button disabled={busy} onClick={()=>void action(true)}>Clean abandoned uploads</button></div></>}{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}</section>;
+}
