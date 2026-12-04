@@ -40,7 +40,7 @@ export function formatMb(bytes: number) {
 }
 
 export const pendingChangesEvent = 'luxraj:pending-changes';
-const draftActions = new Set(['select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'people_upload_picture', 'people_remove_picture', 'save_profile_picture_location', 'delete_drafts',
+const draftActions = new Set(['select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'people_upload_picture', 'people_remove_picture', 'people_assign_picture', 'save_profile_picture_location', 'delete_drafts',
   'confirm_commit', 'reconcile_commit', 'website_maintenance', 'people_force_complete']);
 
 export async function workspaceRequest<T extends WorkspaceRequest>(body: T, signal?: AbortSignal) {

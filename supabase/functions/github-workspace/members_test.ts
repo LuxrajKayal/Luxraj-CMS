@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
 import { encodeBytes, sha256 } from '../_shared/file-bytes.ts';
 import { createWorkspaceHandler } from './handler.ts';
+import { picturePublicUrl } from '../_shared/member-contracts.ts';
 import { createMembers, memberFields, taskId } from './members.ts';
 import type { WorkspaceGit } from './git.ts';
 
@@ -91,6 +92,8 @@ function fixture() {
         }
         return { data: args.file, error: null };
       }
+      if(name==='cms_save_manual_work')return {data:args.file,error:null};
+      if(name==='cms_submit_task')return {data:draftId,error:null};
       if (name === 'cms_read_member_file') {
         assert.equal(args.owner_id, developer);
         return { data: null, error: null };
@@ -230,4 +233,25 @@ Deno.test('Force Complete is Super Admin only and invokes the guarded RPC with e
  assert.equal((await send(admin,'people_force_complete',{...body,expectedStatus:'completed'})).status,400);
  assert.equal((await send(admin,'people_force_complete',body)).status,200);
  assert.equal(calls.at(-1),'cms_force_complete_task');
+});
+
+Deno.test('manual draft upload uses the actor-owned work RPC without an application; invalid bytes and admin actions are denied',async()=>{
+ const {send,calls}=fixture();
+ await send(admin,'people_save',{fields,password:'fixture pass'});
+ const bytes=new TextEncoder().encode('manual work');
+ const file={id:draftId,name:'work.txt',mime:'text/plain',size:bytes.length,sha256:await sha256(bytes),contents:encodeBytes(bytes)};
+ const task='TSK-25-11-2026-16-33';
+ assert.equal((await send(author,'member_upload_draft',{file,taskId:task})).status,200);
+ assert.equal(calls.at(-1),'cms_save_manual_work');
+ assert.equal((await send(author,'member_upload_draft',{file:{...file,name:'../bad'}})).status,400);
+ assert.equal((await send(author,'member_upload_draft',{file:{...file,sha256:'0'.repeat(64)}})).status,422);
+ assert.equal((await send(author,'people_assign_picture',{userId:author,path:'site/assets/picture.webp'})).status,403);
+ assert.equal((await send(author,'people_task_directory',{page:0,search:'',status:''})).status,403);
+});
+Deno.test('published image URLs resolve across the publishing root without allowing traversal or unmapped paths',()=>{
+ const location={folder:'site/assets/images/authors',publicBase:'https://example.test/blog/',publicPrefix:'https://example.test/blog/assets/images/authors/'};
+ assert.equal(picturePublicUrl(location,'site/assets/images/author #1.webp'),'https://example.test/blog/assets/images/author%20%231.webp');
+ assert.equal(picturePublicUrl(location,'site/assets/images/authors/author1.webp'),'https://example.test/blog/assets/images/authors/author1.webp');
+ assert.equal(picturePublicUrl(location,'private/author.webp'),'');
+ assert.equal(picturePublicUrl(location,'site/../author.webp'),'');
 });

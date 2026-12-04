@@ -10,7 +10,7 @@ import { roleName } from './AccountDetails';
 import { TaskSummary, PeopleModal } from './MemberWorkspace';
 
 const FileSide=lazy(()=>import('../file-manager/FileComparison').then(m=>({default:m.FileSide})));
-function SubmissionFileActions({submission,file,current}:{submission:Submission;file:MemberFile;current:boolean}){
+function SubmissionFileActions({submission,file,current,compact=false}:{submission:Submission;file:MemberFile;current:boolean;compact?:boolean}){
   const [preview,setPreview]=useState<MemberOutput>();
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const params=new URLSearchParams({submission:submission.id,file:file.id});
@@ -25,7 +25,7 @@ function SubmissionFileActions({submission,file,current}:{submission:Submission;
   }
   return <li className="people-item submission-file"><strong>{file.name}</strong>
     <div className="people-toolbar"><button type="button" disabled={busy} onClick={()=>void read(false)}>Preview</button><button type="button" disabled={busy} onClick={()=>void read(true)}>Download</button>
-      {current&&<details className="submission-menu"><summary>File actions <ChevronDown size={14}/></summary><div><Link to={'/code-editor?'+params}>Open in Code Editor</Link><Link to={'/file-manager?'+params}>Open in File Manager</Link><Link to={'/file-manager?'+params+'&prepare=1'}>Prepare for Commit</Link></div></details>}
+      {current&&compact&&<details className="submission-menu"><summary>File actions <ChevronDown size={14}/></summary><div><Link to={'/code-editor?'+params}>Open in Code Editor</Link><Link to={'/file-manager?'+params}>Open in File Manager</Link><Link to={'/file-manager?'+params+'&prepare=1'}>Prepare for Commit</Link></div></details>}{current&&!compact&&<><Link to={'/code-editor?'+params}>Open in Code Editor</Link><Link to={'/file-manager?'+params}>Open in File Manager</Link><Link to={'/file-manager?'+params+'&prepare=1'}>Prepare for Commit</Link></>}
     </div>
     {error&&<p role="alert">{error}</p>}
     {preview&&<section><button type="button" onClick={()=>setPreview(undefined)}>Close preview</button><Suspense fallback={<p role="status">Loading preview…</p>}><FileSide name="Submitted file" path={file.name} value={preview}/></Suspense></section>}
@@ -90,7 +90,7 @@ export function AdminTasks({ accounts, mode='all' }: { accounts: MemberAccount[]
   const renderSubmission=(submission:Submission)=>{const task=tasks.find(t=>t.id===submission.task_id);const current=currentSubmission(submission);
     const p=new URLSearchParams({submission:submission.id});for(const file of submission.files)p.append('file',file.id);
     return <article key={submission.id} className="people-card"><h3>{submission.task_id}{!submission.seen&&<span className="people-status">New</span>}</h3><p>{submission.full_name} · {roleName[submission.role]}</p><time dateTime={submission.created_at}>{new Date(submission.created_at).toLocaleString()}</time>
-      <details open={mode==='all'||params.get('submission')===submission.id?true:undefined}><summary>Submitted files ({submission.files.length})</summary><ul className="submission-files">{submission.files.map(file=><SubmissionFileActions key={file.id} submission={submission} file={file} current={current}/>)}</ul>{current&&<Link to={'/website-controls?'+p.toString()}>Open as Website Controls input</Link>}
+      <details open={mode==='all'||params.get('submission')===submission.id?true:undefined}><summary>Submitted files ({submission.files.length})</summary><ul className="submission-files">{submission.files.map(file=><SubmissionFileActions key={file.id} submission={submission} file={file} current={current} compact={mode!=='all'}/>)}</ul>{current&&<Link to={'/website-controls?'+p.toString()}>Open as Website Controls input</Link>}
       {mode==='review'&&task&&<TaskReview task={task} name={undefined} refresh={refresh}/>}</details>
       {!submission.seen&&<button type="button" onClick={()=>void seen(submission.id)}>Mark read</button>}</article>;
   };

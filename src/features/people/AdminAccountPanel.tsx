@@ -108,13 +108,13 @@ export function AdminPicture({account,refreshed,manage=false}:{account:MemberAcc
     const object=URL.createObjectURL(preview);setUrl(object);return()=>URL.revokeObjectURL(object);
   },[preview]);
   useEffect(()=>{
-    if(!pending||!picture||profile?.picture_review)return;
+    if(manage||!pending||!picture||profile?.picture_review)return;
     const controller=new AbortController();
     memberRequest({action:'people_picture',userId:account.id,pictureId:picture},controller.signal)
       .then(async r=>{const blob=await memberFile(r.file);if(!controller.signal.aborted){setDecoded(false);setPreview(blob);}})
       .catch(e=>{if(!controller.signal.aborted)setError(workspaceError(e));});
     return()=>controller.abort();
-  },[account.id,pending,picture,profile?.picture_review]);
+  },[account.id,pending,picture,profile?.picture_review,manage]);
   async function selectScope(){
     if(!location)throw new Error('invalid_profile_destination');
     const w=await workspaceRequest({action:'load'});
@@ -181,7 +181,7 @@ export function AdminPicture({account,refreshed,manage=false}:{account:MemberAcc
     if(!profile?.approved_picture_url)return;setVerification('Checking…');
     setVerification(await checkPublicPicture(profile.approved_picture_url)?'Public picture loads successfully.':'Public picture unavailable. Check website deployment.');
   }
-  const editing=(pending&&!profile?.picture_review&&!notice)||operation==='upload';
+  const editing=(!manage&&pending&&!profile?.picture_review&&!notice)||operation==='upload';
   return <section className="people-panel picture-workspace">
     <h2>{pending?'Profile picture review':'Profile picture'}</h2>
     <div className="picture-comparison">
@@ -191,6 +191,7 @@ export function AdminPicture({account,refreshed,manage=false}:{account:MemberAcc
     </div>
     {profile?.approved_picture_url&&<div className="picture-public-url"><small>Public URL</small><code>{profile.approved_picture_url}</code><div className="people-toolbar"><a href={profile.approved_picture_url} target="_blank" rel="noreferrer"><ExternalLink size={14}/> Open public picture</a><button disabled={busy} onClick={()=>void verify()}>Verify public picture</button></div>{verification&&<p role="status">{verification}</p>}</div>}
     {profile?.picture_state==='returned'&&<p>Returned: {profile.picture_comment}</p>}
+    {manage&&pending&&!profile?.picture_review&&<p>Picture submitted or staged. <Link to={'/pending-reviews?tab=profiles&user='+account.id}>Open picture review</Link> · <Link to="/source-control">Source Control</Link></p>}
     {profile?.picture_review&&<p>GitHub review in progress. <Link to={'/source-control?recover='+profile.picture_review}>Verify in Source Control</Link></p>}
     {manage&&!pending&&!profile?.disabled&&!profile?.picture_review&&!operation&&<div className="people-toolbar"><button className="people-primary" onClick={()=>{setOperation('upload');setNotice('');setError('');}}><Upload size={16}/> Upload from device</button><button onClick={()=>{setOperation('existing');setNotice('');setError('');void browse('image');}}><FolderOpen size={16}/> Select from repository</button>{profile?.approved_picture_url&&<button className="people-danger" disabled={busy} onClick={()=>void removePicture()}><Trash2 size={16}/> Remove picture</button>}</div>}
     {operation==='upload'&&<label>Choose WebP picture (15–150 KB)<input type="file" accept="image/webp,.webp" disabled={busy} onChange={e=>{choose(e.target.files?.[0]);e.target.value='';}}/></label>}

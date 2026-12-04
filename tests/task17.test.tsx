@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { MemberHome, MemberRequest, MemberTask } from '../supabase/functions/_shared/member-contracts';
-import { MemberLayout, MemberProfilePage, MemberTasksPage, MemberWorkstation, PersonAvatar } from '../src/features/people/MemberWorkspace';
+import { MemberLayout, MemberProfilePage, MemberTasksPage, MemberWorkstation, MemberDraftsPage, PersonAvatar } from '../src/features/people/MemberWorkspace';
 import { AdminAccountPanel } from '../src/features/people/AdminAccountPanel';
 import { AdminTasks } from '../src/features/people/AdminTasks';
 
@@ -37,6 +37,7 @@ function open(path: string) {
       <Route path="/member/profile" element={<MemberProfilePage />} />
       <Route path="/member/workstation" element={<MemberWorkstation />} />
       <Route path="/member/tasks" element={<MemberTasksPage />} />
+      <Route path="/member/drafts" element={<MemberDraftsPage />} />
     </Route>
   </Routes></MemoryRouter>);
 }
@@ -178,4 +179,18 @@ test('published avatar falls back only to the previous public URL while replacem
   fireEvent.error(screen.getByRole('img'));
   expect(screen.queryByRole('img')).toBeNull();
   expect(screen.getByLabelText('Fixture Member')).toBeTruthy();
+});
+
+test('member can open manual draft uploads from both the task and private file directory without assigned apps',async()=>{
+ memberRequest.mockResolvedValue({...home,apps:[]});
+ open('/member/tasks');
+ fireEvent.click(await screen.findByRole('button',{name:'Open task Check work'}));
+ fireEvent.click(screen.getByRole('button',{name:'Upload Files'}));
+ expect(screen.getByRole('dialog',{name:'Upload Draft Files'})).toBeTruthy();
+ expect(screen.getByText('Files will be saved privately and linked to this task.')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+ fireEvent.click(screen.getByRole('link',{name:'My Drafts'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Upload Files'}));
+ expect(screen.getByRole('dialog',{name:'Upload Draft Files'})).toBeTruthy();
+ expect(screen.getByLabelText('Link to assigned task (optional)')).toBeTruthy();
 });
