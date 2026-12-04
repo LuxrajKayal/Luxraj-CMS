@@ -3,7 +3,7 @@ import webpush from 'npm:web-push@3.6.7';
 import { allowedSubscription, validFilename, fileBytes, errorCode } from './validation.ts';
 
 const bucket = 'cms-chat-attachments';
-const operations = new Set(['access','acknowledge','heartbeat','permissions','save_permissions','storage','save_storage','directory','badge','rooms','requests','audit','direct','group','task','announcement','join','messages','receipts','ack','mute','download','request_delete','decide','delete','archive','group_members','typing','typing_list','send','cancel_attachment','cleanup','push_key','push_subscribe','push_unsubscribe','push_enabled']);
+const operations = new Set(['access','acknowledge','heartbeat','permissions','save_permissions','storage','save_storage','directory','badge','rooms','requests','audit','direct','group','task','announcement','join','messages','receipts','ack','mute','download','request_delete','decide','delete','archive','group_members','typing','typing_list','send','cancel_attachment','cleanup','push_key','push_subscribe','push_unsubscribe','push_enabled','deliver_batch','search','my_requests']);
 type Args = Record<string, unknown>;
 const config = () => {
   const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
