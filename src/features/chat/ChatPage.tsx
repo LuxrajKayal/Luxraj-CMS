@@ -1,10 +1,9 @@
 import { useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
-import { Link,Navigate,useNavigate,useSearchParams } from 'react-router';
+import { Link,useSearchParams } from 'react-router';
 import { ArrowLeft, Bell, BellOff, Check, CheckCheck, Clock, FileText, Info, MessageSquare, Paperclip, Plus, Search, Send, Users, X, Download, Eye, ChevronUp, AlertCircle, Volume2, VolumeX } from 'lucide-react';
 import { chatRequest,chatError,roomName,receiptState,sizeLabel,clock,dateLabel,validFile,encodeFile,getDraft,putDraft,type Person,type Room,type Message,type Outgoing,type Receipt,type Deletion,type SearchResult } from './chatApi';
 import { useChatStatus } from './ChatProvider';
 import { enablePush,disablePush,pushStatus,pushSupported } from './push';
-import { useAuth } from '../../core/auth/AuthProvider';
 import './chat.css';
 
 export function ChatDialog({title,children,close}:{title:string;children:ReactNode;close():void}){
@@ -43,14 +42,6 @@ function ChatGate({children}:{children:ReactNode}){
   </>:<><p role="alert">{status.status==='blocked'?'Communication access has been restricted by Super Admin.':'Chat is temporarily unavailable.'}</p><button onClick={status.refresh}>Try again</button></>}
   {error&&<p role="alert" className="chat-error">{error}</p>}
  </section>;
-}
-export function ChatEntry(){const {session,loading}=useAuth();const status=useChatStatus();if(loading)return <p>Checking session…</p>;if(!session)return <Navigate to="/login" replace/>;if(!status.access&&status.status==='loading')return <p>Opening chat…</p>;return <Navigate to={status.access?.admin?'/chat':'/member/chat'} replace/>;}
-export function ChatNotificationRouter(){
- const navigate=useNavigate(),status=useChatStatus(),{session}=useAuth();
- useEffect(()=>{if(!('serviceWorker' in navigator))return;
-  function open(e:MessageEvent){if(e.data?.type==='luxraj-chat-open'&&session)navigate(status.access?.admin?'/chat':'/member/chat');}
-  navigator.serviceWorker.addEventListener('message',open);return()=>navigator.serviceWorker.removeEventListener('message',open);
- },[navigate,status.access?.admin,session]);return null;
 }
 function NotificationSettings({close}:{close():void}){
  const status=useChatStatus();const [push,setPush]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');

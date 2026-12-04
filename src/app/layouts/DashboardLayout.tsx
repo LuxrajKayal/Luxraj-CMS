@@ -1,18 +1,20 @@
+import { useChatStatus } from '../../features/chat/ChatProvider';
 import { NavLink, Outlet } from 'react-router';
 import { dashboardNavigation } from './dashboardNavigation';
 import './dashboard-layout.css';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthProvider';
 import { useEditBuffers } from '../../features/workspace/EditBuffers';
-import { AppWindow, Braces, FileSearch, Folder, FolderUp, GitBranch, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users } from 'lucide-react';
+import { AppWindow, Braces, FileSearch, Folder, FolderUp, GitBranch, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users, MessageSquare } from 'lucide-react';
 import { Brand } from '../../shared/ui/Brand';
 import { pendingChangesEvent, workspaceRequest, memberRequest } from '../../features/workspace/api';
 
-const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, FileSearch, Users, ListChecks, Settings];
+const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, FileSearch, Users, ListChecks, MessageSquare, Settings];
 
 export function DashboardLayout() {
   const { signOut, message, session } = useAuth();
   const { buffers } = useEditBuffers();
+  const chat = useChatStatus();
   const [pending, setPending] = useState(false);
   const [draftCount, setDraftCount] = useState(0);
   const [reviewCount,setReviewCount]=useState(0);
@@ -91,10 +93,10 @@ export function DashboardLayout() {
           <ul>
             {dashboardNavigation.map(({ label, path }, index) => {
               const Icon = icons[index];
-              const count = path === '/source-control' ? draftCount : path === '/pending-reviews' ? reviewCount : 0;
-              const description = count ? label + ' (' + count + ' pending)' : label;
+              const count = path === '/source-control' ? draftCount : path === '/pending-reviews' ? reviewCount : path === '/chat' ? chat.unread : 0;
+              const description = count ? label + ' (' + count + (path === '/chat' ? ' unread)' : ' pending)') : label;
               return <li key={path}><NavLink to={path} title={description} aria-label={label}
-                aria-description={count ? count + ' pending changes' : undefined} onClick={() => {
+                aria-description={count ? count + (path === '/chat' ? ' unread messages' : ' pending changes') : undefined} onClick={() => {
                 if (!collapsed && window.matchMedia?.('(max-width: 48rem)').matches) toggle();
               }}>
                 <Icon size={18} aria-hidden="true" /><span>{label}</span>

@@ -11,6 +11,6 @@ self.addEventListener('notificationclick',event=>{
   const scope=self.registration.scope;
   const existing=windows.find(client=>client.url.startsWith(scope));
   if(existing){await existing.focus();existing.postMessage({type:'luxraj-chat-open'});return;}
-  await self.clients.openWindow(scope+'#/member/chat');
+  await self.clients.openWindow(scope+'#/chat-entry');
  })());
 });

@@ -1,3 +1,4 @@
+import { ChatEntry } from '../../features/chat/ChatEntry';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { AuthLayout } from '../layouts/AuthLayout';
 import { LoginPage } from './LoginPage';
@@ -19,6 +20,7 @@ import { MaintenancePage } from '../../features/settings/MaintenancePage';
 import { lazy, Suspense } from 'react';
 
 function SubmissionRouteRedirect({to}:{to:string}){const {search}=useLocation();return <Navigate to={to+search} replace/>;}
+const ChatPage = lazy(() => import('../../features/chat/ChatPage'));
 const CodeInjectorPage = lazy(() => import('../../features/code-injector/CodeInjectorPage'));
 const FileManagerPage = lazy(() => import('../../features/file-manager/FileManagerPage'));
 const WebsiteControlsPage = lazy(() => import('../../features/website-controls/WebsiteControlsPage'));
@@ -43,6 +45,7 @@ export function AppRoutes() {
         <Route path="/login" element={<LoginPage />} />
       </Route>
 
+      <Route path="/chat-entry" element={<ChatEntry />} />
       <Route path="/member" element={<Suspense fallback={<p role="status">Loading member workspace…</p>}><MemberLayout /></Suspense>}>
         <Route index element={<MemberLanding />} />
         <Route path="dashboard" element={<MemberDashboard />} />
@@ -50,6 +53,7 @@ export function AppRoutes() {
         <Route path="profile" element={<MemberProfilePage />} />
         <Route path="workstation" element={<MemberWorkstation />} />
         <Route path="tasks" element={<MemberTasksPage />} />
+        <Route path="chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
       </Route>
 
       <Route element={<RequireSuperAdmin />}>
@@ -64,6 +68,7 @@ export function AppRoutes() {
           <Route path="/users-permissions" element={<Suspense fallback={<p role="status">Loading Users &amp; Permissions…</p>}>
             <UsersPermissionsPage />
           </Suspense>} />
+          <Route path="/chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
           <Route path="/pending-reviews" element={<Suspense fallback={<p role="status">Loading reviews…</p>}><PendingReviews /></Suspense>} />
           {githubConnectionEnabled && (
             <Route element={<WorkspaceLayout />}>

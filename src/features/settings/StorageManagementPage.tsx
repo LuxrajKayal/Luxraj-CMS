@@ -1,3 +1,5 @@
+import { ChatStorageSettings } from '../chat/ChatSettings';
+import { useChatStatus } from '../chat/ChatProvider';
 import { useEffect, useState } from 'react';
 import type { StorageUsage } from '../../../supabase/functions/_shared/workspace-contracts';
 import { formatMb, workspaceError, workspaceRequest } from '../workspace/api';
@@ -29,6 +31,7 @@ function Allocation({ name, used, selected, applied, ceiling, quota, disabled, c
 }
 
 export function StorageManagementPage() {
+  const chat=useChatStatus();
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [database, setDatabase] = useState(0);
   const [file, setFile] = useState(0);
@@ -80,6 +83,7 @@ export function StorageManagementPage() {
         <button type="button" disabled={busy || !usage || (usage.databaseLimitMb === database && usage.fileLimitMb === file)}
           onClick={() => void save()}>Save storage allocations</button>
       </div>
+      {chat.status==='ready'&&<ChatStorageSettings />}
       {busy && <p role="status">Checking storage…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}

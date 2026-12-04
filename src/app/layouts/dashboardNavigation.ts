@@ -8,5 +8,6 @@ export const dashboardNavigation = [
   { label: 'Code Injector', path: '/code-injector' },
   { label: 'Users & Permissions', path: '/users-permissions' },
   { label: 'Pending Reviews', path: '/pending-reviews' },
+  { label: 'Chat', path: '/chat' },
   { label: 'Settings', path: '/settings' },
 ];

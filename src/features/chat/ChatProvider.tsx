@@ -59,8 +59,9 @@ export function ChatProvider({children}:{children:ReactNode}){
   void update();heartbeat();
   const timer=window.setInterval(()=>{if(!document.hidden)void update();},15000);
   const presence=window.setInterval(heartbeat,30000);
-  window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onFocus);
-  return()=>{active=false;controller?.abort();window.clearInterval(timer);window.clearInterval(presence);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);if(channel)void client.removeChannel(channel);refreshRef.current=()=>{};};
+  function unlockSound(){if(soundRef.current){try{audio.current??=new AudioContext();void audio.current.resume().catch(()=>{});}catch{/* sound optional */}}}
+  window.addEventListener('pointerdown',unlockSound);window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onFocus);
+  return()=>{active=false;controller?.abort();window.clearInterval(timer);window.clearInterval(presence);window.removeEventListener('pointerdown',unlockSound);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);if(channel)void client.removeChannel(channel);refreshRef.current=()=>{};};
  },[user]);
  const visible=state.user===user?state:{...defaultContext,user};
  return <ChatContext.Provider value={{...visible,refresh,sound,toggleSound}}>{children}</ChatContext.Provider>;

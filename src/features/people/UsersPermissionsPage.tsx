@@ -1,3 +1,5 @@
+import { ChatPermissionPanel } from '../chat/ChatSettings';
+import { useChatStatus } from '../chat/ChatProvider';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { MemberAccount } from '../../../supabase/functions/_shared/member-contracts';
@@ -43,13 +45,14 @@ function PictureQueue({accounts,reload,selected}:{accounts:MemberAccount[];reloa
 }
 function UserDetail({account,accounts,refresh,back,onDeleted}:{account:MemberAccount;accounts:MemberAccount[];refresh():void;back():void;onDeleted(message:string):void}){
  const [tab,setTab]=useState('profile'),[notice,setNotice]=useState('');
+ const chat=useChatStatus();
  const tabs=account.profile?[['profile','Profile'],['picture','Picture'],['permissions','Permissions'],['tasks','Tasks'],['account','Account']]:[['profile','Profile']];
  function saved(message:string){if(message==='Account deleted.'){onDeleted(message);return;}setNotice(message);refresh();}
  return <><button className="people-back" onClick={back}><ArrowLeft size={16}/> All Users</button><section className="people-panel user-detail-header"><div className="people-identity"><PersonAvatar name={account.profile?.full_name??account.email} url={account.profile?.approved_picture_url} previousUrl={account.profile?.previous_picture_url}/><div><h2>{account.profile?.full_name??account.email}</h2><p>{account.email}</p><small>{account.profile?roleName[account.profile.role]+' · '+(account.profile.disabled?'Disabled':'Active account'):'Setup required'}</small></div></div><nav className="people-tabs">{tabs.map(([id,label])=><button key={id} aria-pressed={tab===id} onClick={()=>{setTab(id);setNotice('');}}>{label}</button>)}</nav></section>
  {notice&&<p role="status">{notice}</p>}
  {tab==='profile'&&<AdminAccountPanel key={JSON.stringify(account.profile)+account.email} account={account} finished={saved} cancelled={back} standalone profileOnly={!!account.profile}/>}
  {tab==='picture'&&account.profile&&<AdminPicture key={account.id+':'+(account.profile.pending_picture??'none')} account={account} refreshed={refresh} manage/>}
- {tab==='permissions'&&account.profile&&!account.profile.disabled&&<AdminAssignments key={account.id} userId={account.id}/>}
+ {tab==='permissions'&&account.profile&&!account.profile.disabled&&<><AdminAssignments key={account.id} userId={account.id}/>{chat.status==='ready'&&<ChatPermissionPanel key={account.id} userId={account.id}/>}</>}
  {tab==='tasks'&&<TaskDirectory accounts={accounts} fixedUser={account.id}/>}
  {tab==='account'&&<AdminAccountPanel key={account.email} account={account} finished={saved} standalone accountOnly/>}
  </>;

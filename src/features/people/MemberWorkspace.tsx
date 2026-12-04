@@ -1,3 +1,5 @@
+import { useChatStatus } from '../chat/ChatProvider';
+import { TaskDiscussion } from '../chat/ChatPage';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { MemberFile, MemberHome, MemberTask, TaskRecord } from '../../../supabase/functions/_shared/member-contracts';
@@ -13,7 +15,7 @@ import { memberFile, memberOutput } from './memberFiles';
 import {usePeopleConfirm} from './PeopleConfirm';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
-import { LayoutDashboard, ListChecks, AppWindow, FolderOpen, UserRound, LogOut, PanelLeftClose, PanelLeftOpen, File, FileImage, FileCode, Upload, ArrowLeft, Eye, Download, Link2, Unlink, Trash2, Grid2X2, List, X } from 'lucide-react';
+import { LayoutDashboard, ListChecks, AppWindow, FolderOpen, UserRound, LogOut, PanelLeftClose, PanelLeftOpen, File, FileImage, FileCode, Upload, ArrowLeft, Eye, Download, Link2, Unlink, Trash2, Grid2X2, List, X, MessageSquare } from 'lucide-react';
 import '../website-controls/website-controls.css';
 import './people.css';
 
@@ -37,6 +39,7 @@ const useMember = () => useOutletContext<Context>();
 
 export function MemberLayout() {
   const { loading, session, signOut } = useAuth();
+  const chat=useChatStatus();
   const [record, setRecord] = useState<{ user: string; section?:string; data?: MemberHome; error?: string }>();
   const [signingOut, setSigningOut] = useState(false);
   const [version, setVersion] = useState(0);
@@ -44,7 +47,7 @@ export function MemberLayout() {
   const id = session?.user.id;
   const token = session?.access_token;
   const { pathname } = useLocation();
-  const section = pathname.endsWith('/profile') ? 'profile' : pathname.endsWith('/tasks') ? 'tasks' : pathname.endsWith('/drafts') ? 'drafts' : pathname.endsWith('/workstation') ? 'workstation' : 'dashboard';
+  const section = (pathname.endsWith('/profile') || pathname.endsWith('/chat')) ? 'profile' : pathname.endsWith('/tasks') ? 'tasks' : pathname.endsWith('/drafts') ? 'drafts' : pathname.endsWith('/workstation') ? 'workstation' : 'dashboard';
   const [collapsed, setCollapsed] = useState(()=>window.matchMedia?.('(max-width: 48rem)').matches??false);
   useEffect(() => {
     if (!id) return;
@@ -98,6 +101,7 @@ export function MemberLayout() {
         <NavLink to="/member/tasks" title="My Tasks" aria-label="My Tasks"><ListChecks size={18}/>{!collapsed&&<span>My Tasks</span>}</NavLink>
         {home.apps.length ? <NavLink to="/member/workstation" title="Workstation"><AppWindow size={18}/>{!collapsed&&<span>Workstation</span>}</NavLink> : <span aria-disabled="true" title="No assigned applications"><AppWindow size={18}/>{!collapsed&&'Workstation'}</span>}
         <NavLink to="/member/drafts" title="My Drafts"><FolderOpen size={18}/>{!collapsed&&<span>My Drafts</span>}</NavLink>
+        <NavLink to="/member/chat" title="Chat" aria-label="Chat"><MessageSquare size={18}/>{!collapsed&&<span>Chat</span>}{chat.unread>0&&<small className="member-chat-count" aria-label={chat.unread+' unread messages'}>{chat.unread>99?'99+':chat.unread}</small>}</NavLink>
         <NavLink to="/member/profile" title="Profile"><UserRound size={18}/>{!collapsed&&<span>Profile</span>}</NavLink>
       </nav>
       <button type="button" disabled={signingOut} onClick={() => void logout()} aria-label="Logout"><LogOut size={18}/>{!collapsed&&'Logout'}</button>
@@ -277,7 +281,8 @@ export function MemberTasksPage(){
       <div className="people-table-wrap"><table className="people-table"><thead><tr><th>Task</th><th>Assigned date</th><th>Status</th><th>Action</th></tr></thead><tbody>{filtered.slice(page*10,page*10+10).map(t=><tr key={t.id}><td><strong>{t.task_type}</strong><small>{t.id}</small></td><td>{new Date(t.created_at).toLocaleDateString()}</td><td><Status task={t}/></td><td><button onClick={()=>open(t.id)} aria-label={'Open task '+t.task_type}>Open</button></td></tr>)}</tbody></table></div>{!filtered.length&&<p>No matching tasks.</p>}
       <div className="people-toolbar"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><small>Page {page+1} of {Math.max(1,Math.ceil(filtered.length/10))}</small><button disabled={(page+1)*10>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></div></section>:<section className="people-panel task-workspace">
       <button className="people-back" onClick={back}><ArrowLeft size={16}/> All tasks</button><div className="people-heading"><div><h2>{selected.task_type}</h2><small>{selected.id}</small></div><Status task={selected}/></div>
-      <nav className="people-tabs">{[['overview','Overview'],['files','Work Files'],['feedback','Feedback'],['history','History']].map(([value,label])=><button key={value} aria-pressed={tab===value} onClick={()=>setTab(value)}>{label}</button>)}</nav>
+      <nav className="people-tabs">{[['overview','Overview'],['files','Work Files'],['discussion','Discussion'],['feedback','Feedback'],['history','History']].map(([value,label])=><button key={value} aria-pressed={tab===value} onClick={()=>setTab(value)}>{label}</button>)}</nav>
+      {tab==='discussion'&&<TaskDiscussion taskId={selected.id}/>}
       {tab==='overview'&&<><h3>Task instructions</h3><p className="people-description">{selected.description}</p><small>Assigned on {new Date(selected.created_at).toLocaleString()}</small>{selected.comment&&<p className="people-feedback"><strong>Review feedback:</strong> {selected.comment}</p>}<div className="people-toolbar"><button onClick={()=>setTab('files')}>Manage work files ({linked.length})</button>{canUpload&&<button onClick={()=>setModal('upload')}><Upload size={16}/> Upload Files</button>}</div></>}
       {tab==='files'&&<><div className="people-heading"><h3>Linked work files ({linked.length})</h3>{canUpload&&<div className="people-toolbar"><button className="people-primary" disabled={busy} onClick={()=>setModal('upload')}><Upload size={16}/> Upload Files</button><button disabled={busy} onClick={()=>setModal('select')}><FolderOpen size={16}/> Select from My Drafts</button></div>}</div>
       <div className="people-table-wrap"><table className="people-table"><thead><tr><th>Filename</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody>{linked.map(d=><tr key={d.id}><td><span className="people-inline"><DraftIcon name={d.name}/>{d.name}</span></td><td>{d.application_id?'Workstation':'Manual upload'}</td><td><DraftSize file={d}/></td><td><div className="people-toolbar"><button disabled={!!preview.busy} aria-label={'Preview '+d.name} onClick={()=>void preview.view(d.id)}><Eye size={16}/></button><button disabled={!!preview.busy} aria-label={'Download '+d.name} onClick={()=>void preview.view(d.id,true)}><Download size={16}/></button>{canUpload&&<button disabled={busy} aria-label={'Unlink '+d.name} onClick={()=>void progress('working',files.filter(id=>id!==d.id))}><Unlink size={16}/></button>}</div></td></tr>)}</tbody></table></div>{!linked.length&&<p>No files linked. Upload new files or select existing drafts.</p>}<small>Unlinking does not delete the private draft.</small></>}

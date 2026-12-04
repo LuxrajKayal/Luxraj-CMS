@@ -1,3 +1,4 @@
+import { logoutChat } from '../../features/chat/push';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
@@ -107,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function signOut() {
     if (!supabase) return;
     try {
+      await logoutChat();
       const { error } = await supabase.auth.signOut({ scope: 'local' });
       if (error) throw error;
       setState({ session: null, loading: false, message: '' });
