@@ -40,7 +40,7 @@ export function formatMb(bytes: number) {
 }
 
 export const pendingChangesEvent = 'luxraj:pending-changes';
-const draftActions = new Set(['select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'delete_drafts',
+const draftActions = new Set(['select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'people_upload_picture', 'people_remove_picture', 'save_profile_picture_location', 'delete_drafts',
   'confirm_commit', 'reconcile_commit', 'website_maintenance', 'people_force_complete']);
 
 export async function workspaceRequest<T extends WorkspaceRequest>(body: T, signal?: AbortSignal) {
@@ -114,7 +114,8 @@ const errors = {
   file_unchanged: 'The upload has the same bytes as the current GitHub file.',
   file_upload_failed: 'Private Storage did not accept the upload. Check the project upload limits and try again.',
   file_usage_unavailable: 'File Storage usage is unavailable. Uploads resume when usage can be verified.',
-  invalid_public_prefix: 'Enter an HTTPS asset URL prefix without credentials, a query, or a fragment.',
+  invalid_public_prefix: 'Enter a public HTTPS website or directory URL, not an image filename, credentials, query, or fragment.',
+  picture_location_in_use: 'Finish or discard pending picture publishing drafts before changing the shared picture destination.',
   invalid_profile_destination: 'Choose the configured repository, branch and folder, with a .webp destination.',
   invalid_profile_image: 'Choose a valid WebP picture between 15 KB and 150 KB.',
   profile_image_uncommitted: 'Commit the staged WebP through Source Control before verifying the website image.',

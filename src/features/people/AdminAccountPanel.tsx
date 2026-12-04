@@ -3,7 +3,9 @@ import { Link } from 'react-router';
 import type { MemberAccount, MemberFields } from '../../../supabase/functions/_shared/member-contracts';
 import { memberRequest, workspaceError } from '../workspace/api';
 import { AccountDetails } from './AccountDetails';
-import { memberFile } from './memberFiles';
+import { memberFile, memberOutput } from './memberFiles';
+import { checkPublicPicture, ReviewPictureDestination } from '../settings/ProfilePictureLocationPage';
+import { PersonAvatar } from './MemberWorkspace';
 import { usePeopleConfirm } from './PeopleConfirm';
 
 export function AdminAccountPanel({ account, finished, cancelled, standalone=false }: { account: MemberAccount | null; finished(message: string): void; cancelled?():void; standalone?:boolean }) {
@@ -60,9 +62,13 @@ export function AdminAccountPanel({ account, finished, cancelled, standalone=fal
   </section>;
 }
 
-export function AdminPicture({ account, refreshed }: { account: MemberAccount; refreshed?():void }) {
+export function AdminPicture({ account, refreshed, manage = false }: { account: MemberAccount; refreshed?():void; manage?: boolean }) {
   const picture = account.profile?.pending_picture;
   const state = account.profile?.picture_state;
+  const {confirm, confirmation} = usePeopleConfirm();
+  const [destinationReady, setDestinationReady] = useState(false);
+  const [direct, setDirect] = useState<File | null>(null);
+  const [verification, setVerification] = useState('');
   const [preview, setPreview] = useState<Blob | null>(null);
   const [url, setUrl] = useState('');
   const [decoded, setDecoded] = useState(false);
@@ -95,25 +101,61 @@ export function AdminPicture({ account, refreshed }: { account: MemberAccount; r
     } catch (failure) { setError(workspaceError(failure)); }
     finally { setBusy(false); }
   }
+  async function directUpload() {
+    if (!direct || !decoded || !destinationReady) return;
+    setBusy(true); setError('');
+    try {
+      await memberRequest({ action: 'people_upload_picture', userId: account.id, file: await memberOutput(crypto.randomUUID(), 'profile.webp', direct) });
+      setNotice('Super Admin picture staged. Confirm the commit in Source Control.'); setDirect(null);
+    } catch (failure) { setError(workspaceError(failure)); refreshed?.(); }
+    finally { setBusy(false); }
+  }
+  async function removePicture() {
+    if (!await confirm('Remove this active profile picture from the CMS? The already published website asset and Git history will be kept.')) return;
+    setBusy(true); setError('');
+    try { await memberRequest({ action: 'people_remove_picture', userId: account.id }); refreshed?.(); }
+    catch (failure) { setError(workspaceError(failure)); } finally { setBusy(false); }
+  }
+  async function verify() {
+    const publicUrl = account.profile?.approved_picture_url;
+    if (!publicUrl) return;
+    setVerification('Checking public website…');
+    setVerification(await checkPublicPicture(publicUrl) ? 'Public picture loads successfully.' : 'Public picture is unavailable. Check the shared website URL and deployment.');
+  }
   return <section className="people-picture">
     <h3>Profile picture</h3>
-    {account.profile?.approved_picture_url && <img className="people-avatar" src={account.profile.approved_picture_url}
-      alt="Published profile picture" referrerPolicy="no-referrer" />}
+    <PersonAvatar name={account.profile?.full_name ?? account.email} url={account.profile?.approved_picture_url} />
+    {account.profile?.approved_picture_url && <><p><a href={account.profile.approved_picture_url} target="_blank" rel="noreferrer">Open public profile picture</a></p>
+      <code>{account.profile.approved_picture_url}</code>
+      <button type="button" disabled={busy} onClick={() => void verify()}>Verify public picture</button>
+      {verification && <p role="status">{verification}</p>}</>}
     {state === 'returned' && <p>Returned. {account.profile?.picture_comment}</p>}
     {state === 'unset' && <p>No picture submitted.</p>}
     {account.profile?.picture_review && <p>GitHub review in progress. <Link to={'/source-control?recover=' + account.profile.picture_review}>Verify in Source Control</Link></p>}
     {state === 'pending' && !notice && !account.profile?.picture_review && <>
       {url && <img className="people-avatar" src={url} alt="Pending profile picture" onLoad={() => setDecoded(true)}
         onError={() => { setDecoded(false); setError('This WebP could not be displayed. Return it for correction.'); }} />}
-      <div className="workspace-actions">
-        <button type="button" disabled={busy} onClick={() => void run('view')}>View pending picture</button>
-        <button type="button" disabled={busy || !decoded} onClick={() => void run('stage')}>Approve and stage picture</button>
-        <Link to="/settings/profile-picture-location">Profile picture destination</Link>
-      </div>
-      <p>Select the configured picture repository and branch in Repositories before staging.</p>
+      <div className="workspace-actions"><button type="button" disabled={busy} onClick={() => void run('view')}>View pending picture</button></div>
+      <ReviewPictureDestination onReady={setDestinationReady} busy={busy} />
+      <button type="button" disabled={busy || !decoded || !destinationReady} onClick={() => void run('stage')}>Approve and stage picture</button>
+      <p>The selected destination is remembered. <Link to="/source-control">Open Source Control</Link> after staging.</p>
       <label>Picture correction comment <input value={comment} maxLength={2000} onChange={event => setComment(event.target.value)} /></label>
       <button type="button" disabled={busy || !comment.trim()} onClick={() => void run('return')}>Return picture</button>
     </>}
+    {manage && !account.profile?.disabled && state !== 'pending' && !account.profile?.picture_review && !notice && <>
+      <h4>Super Admin picture control</h4>
+      <label>Upload or replace profile picture<input type="file" accept="image/webp,.webp" disabled={busy} onChange={event => {
+        const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;
+        setError(''); setDecoded(false); setDirect(null); setPreview(null);
+        if (file.size < 15000 || file.size > 150000) { setError(workspaceError(new Error('invalid_profile_image'))); return; }
+        setDirect(file); setPreview(file);
+      }} /></label>
+      {direct && <><img className="people-avatar" src={url} alt="Super Admin upload preview" onLoad={() => setDecoded(true)} onError={() => { setDecoded(false); setError('Invalid WebP preview.'); }} />
+        <ReviewPictureDestination onReady={setDestinationReady} busy={busy} />
+        <button type="button" disabled={busy || !decoded || !destinationReady} onClick={() => void directUpload()}>Stage picture as Super Admin</button></>}
+      {account.profile?.approved_picture_url && <button type="button" className="people-danger" disabled={busy} onClick={() => void removePicture()}>Remove active picture</button>}
+    </>}
+    {confirmation}
     {notice && <p role="status">{notice} <Link to="/source-control">Open Source Control</Link></p>}
     {error && <p role="alert">{error}</p>}
   </section>;

@@ -95,20 +95,20 @@ test('settings persists the selected folder and public prefix, and public proof 
     if (input.action === 'profile_picture_location') return { location: null };
     if (input.action === 'file_manager_tree') return { commit: head, entries: input.path.length ? [] : [{ name: 'assets', kind: 'folder' }] };
     if (input.action === 'save_profile_picture_location') return { location: {
-      repositoryId: 9, branch: 'release', folder: 'assets', publicPrefix: 'https://example.test/public/',
+      repositoryId: 9, branch: 'release', folder: 'assets', publicPrefix: 'https://example.test/public/assets/', publicBase: 'https://example.test/public/',
     } };
     throw new Error('Unexpected request');
   });
   render(<MemoryRouter><ProfilePictureLocationPage /></MemoryRouter>);
   await screen.findByRole('option', { name: 'assets' });
   fireEvent.change(screen.getByLabelText('Open subfolder'), { target: { value: 'assets' } });
-  fireEvent.change(screen.getByLabelText('Public asset URL prefix'), { target: { value: 'https://example.test/public/' } });
+  fireEvent.change(screen.getByLabelText('Public website URL'), { target: { value: 'https://example.test/public/' } });
   const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save picture location' });
   await waitFor(() => expect(save.disabled).toBe(false));
   fireEvent.click(save);
   await screen.findByText('Picture location saved.');
   expect(request).toHaveBeenCalledWith({ action: 'save_profile_picture_location', repositoryId: 9,
-    branch: 'release', folder: 'assets', publicPrefix: 'https://example.test/public/' });
+    branch: 'release', folder: 'assets', publicPrefix: 'https://example.test/public/assets/', publicBase: 'https://example.test/public/' });
   const image = new Uint8Array(15000);
   image.set(new TextEncoder().encode('RIFF'));
   image.set(new TextEncoder().encode('WEBPVP8 '), 8);

@@ -63,3 +63,10 @@ Apply `20261126150300_cms_task17_direct_publishing_force_completion.sql` after t
 ### Native module integration
 
 Submitted text opens in the existing `#/code-editor` workbench as a virtual document, alongside the repository Explorer, Monaco, History and Source Control. Save Draft opens the destination controls inside the editor, and the saved linked file is shown in the native Source Control diff. JSON and Markdown syntax highlighting are supported. Non-code submissions enter the ordinary `#/file-manager` upload queue with their Task ID; inspection and Save Draft use the existing file manager. Old submission URLs redirect to the native modules. Both workflows preserve the immutable author submission, task association and existing commit/Force Complete rules. No additional database or Edge Function changes are required.
+
+## Centralized profile picture destination (2026-12-04)
+
+- Pending Reviews includes website/repository, branch, folder explorer and the saved publication destination. Select the shared destination once, then stage reviewed images through existing Source Control. The public website base and publishing root resolve the public directory automatically; image filenames are not accepted as directory prefixes.
+- Published avatars use only the public website URL. Supabase keeps the website base and each picture's relative path; changing the base updates all associated absolute URLs atomically. Existing asset paths are preserved. Changing the upload folder affects future publications and does not move already published files. Migrate the actual assets before applying a new website URL.
+- Super Admin may upload/replace a picture directly from user management, stage it and confirm the commit. Removing the active reference does not delete public GitHub history. The pending private preview remains separate from public display. Inaccessible published avatars show initials and retry; bulk browser verification reports unavailable URLs. No GitHub reads are used for normal avatar display.
+- Verify a pending review, direct upload, removal, domain migration and failed public image; Source Control must still be explicitly confirmed.

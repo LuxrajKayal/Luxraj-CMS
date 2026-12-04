@@ -106,6 +106,7 @@ export function MemberLayout() {
 export function PersonAvatar({name,url}: {name:string;url?:string|null}) {
   const [failed,setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
+  useEffect(() => { if (!failed || !url) return; const retry = window.setTimeout(() => setFailed(false), 15000); return () => window.clearTimeout(retry); }, [failed, url]);
   const initials = name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
   return url && !failed ? <img className="people-avatar" src={url} alt={name + ' profile picture'} referrerPolicy="no-referrer" onError={()=>setFailed(true)} />
     : <span className="people-avatar avatar-fallback" aria-label={name}>{initials || 'U'}</span>;
@@ -161,7 +162,7 @@ export function MemberProfilePage() {
       <h2>Personal information</h2>
       <AccountDetails fields={{ ...profile, email: session?.user.email ?? '' }} />
       <h2>Profile picture</h2>
-      {profile.approved_picture_url && <img className="people-avatar" src={profile.approved_picture_url} alt="Approved profile picture" referrerPolicy="no-referrer" />}
+      {profile.approved_picture_url && <PersonAvatar name={profile.full_name} url={profile.approved_picture_url} />}
       {profile.picture_state === 'returned' && <p role="status">Returned for correction. {profile.picture_comment}</p>}
       {profile.picture_state === 'pending' && <p role="status">Picture awaiting review or publication.</p>}
       <p>Use a WebP image between 15 and 150 KB. A square image works best.</p>
