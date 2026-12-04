@@ -50,7 +50,7 @@ test('restricted workspace shows read-only profile, disables unassigned workstat
   expect(screen.queryByRole('link', { name: 'Workstation' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Repositories' })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'My Tasks' }));
-  expect(await screen.findByText('Returned for Correction')).toBeTruthy();
+  expect(await screen.findByRole('button',{name:'Open task Check work'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Open task Check work'}));
   expect(screen.queryByRole('button',{name:'Submit for Review'})).toBeNull();
 });

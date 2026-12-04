@@ -131,9 +131,22 @@ export function createMembers(client: SupabaseClient) {
     if(!row)throw missing();
     return row;
   }
+  async function taskRecord(id:string, owner?:string){
+    if(!taskIdPattern.test(id))throw bad();
+    const query=client.from(tasks).select(taskFields).eq('id',id);
+    if(owner)query.eq('user_id',owner);
+    const task=value(await query.maybeSingle());
+    if(!task)throw missing();
+    const [activity,history]=await Promise.all([
+      paginate((a,b)=>client.from('cms_task_activity').select('id,task_id,event,status,detail,created_at').eq('task_id',id).order('created_at').order('id').range(a,b)),
+      paginate((a,b)=>client.from(submissions).select('id,task_id,user_id,role,full_name,created_at,seen,cms_task_submission_files(cms_member_files(id,name,mime,created_at,size_bytes,application_id))').eq('task_id',id).eq('user_id',task.user_id).order('created_at',{ascending:false}).order('id').range(a,b))
+    ]);
+    return {task,activity,submissions:history.map(({cms_task_submission_files,...row})=>({...row,files:cms_task_submission_files.map((entry:{cms_member_files:unknown})=>entry.cms_member_files)}))};
+  }
   async function member(body: MemberRequest, actor: string, deps: MemberDependencies) {
     const account = await requireMember(actor);
     switch (body.action) {
+      case 'member_task_record': return await taskRecord(body.taskId,actor);
       case 'member_context': return { profile: account };
       case 'member_onboard':
         value(await client.from(profiles).update({ onboarding_completed: true }).eq('user_id', actor).eq('disabled', false));
@@ -252,9 +265,15 @@ export function createMembers(client: SupabaseClient) {
         }
         const search=typeof body.search==='string'?body.search.slice(0,254).toLowerCase():'';
         const role=body.role??'';
-        const filtered=accounts.filter(a=>(!role||(a.profile?.role??'unmanaged')===role)&&((a.profile?.full_name??'')+' '+a.email).toLowerCase().includes(search));
-        if(body.page!==undefined){if(!Number.isSafeInteger(body.page)||body.page<0||body.page>100000)throw bad();return {accounts:filtered.slice(body.page*12,body.page*12+12),total:filtered.length};}
-        return { accounts:filtered,total:filtered.length };
+        const status=body.status??'';
+        const filtered=accounts.filter(a=>(!status||(a.profile?(a.profile.disabled?'disabled':'active'):'unmanaged')===status)&&(!role||(a.profile?.role??'unmanaged')===role)&&((a.profile?.full_name??'')+' '+a.email).toLowerCase().includes(search));
+        if(body.page!==undefined&&(!Number.isSafeInteger(body.page)||body.page<0||body.page>100000))throw bad();
+        const page=body.page===undefined?filtered:filtered.slice(body.page*12,body.page*12+12);
+        if(body.includeAppCounts){
+          const counts=await Promise.all(page.map(a=>client.from(assignments).select('id',{count:'exact',head:true}).eq('user_id',a.id)));
+          return {accounts:page.map((a,i)=>({...a,appCount:counts[i].count??0})),total:filtered.length};
+        }
+        return {accounts:page,total:filtered.length};
       }
       case 'people_save': {
         const { email, ...fields } = memberFields(body.fields);
@@ -355,6 +374,18 @@ export function createMembers(client: SupabaseClient) {
         return { tasks: work, submissions: notices.map(({ cms_task_submission_files, ...notice }) => ({
           ...notice, files: cms_task_submission_files.map((entry: { cms_member_files: unknown }) => entry.cms_member_files),
         })) };
+      }
+      case 'people_task_record': return await taskRecord(body.taskId);
+      case 'people_edit_task': {
+        if(!validId(body.userId)||!taskIdPattern.test(body.taskId)||!['pending','working','finished','returned'].includes(body.expectedStatus))throw bad();
+        value(await client.rpc('cms_edit_task',{actor,task_key:body.taskId,target_user:body.userId,task_name:field(body.type,150),instructions:field(body.description,4000),expected_status:body.expectedStatus}));
+        return {saved:true};
+      }
+      case 'people_task_directory': {
+        if(!Number.isSafeInteger(body.page)||body.page<0||body.page>100000||(body.userId!==undefined&&!validId(body.userId)))throw bad();
+        const date=(v?:string)=>{if(!v)return null;if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v)))throw bad();return v;};
+        return value(await client.rpc('cms_task_directory',{search_text:field(body.search,254,false),status_filter:field(body.status,32,false),
+          page_offset:body.page*12,page_limit:12,owner_filter:body.userId??null,role_filter:field(body.role??'',32,false),type_filter:field(body.type??'',150,false),date_from:date(body.dateFrom),date_to:date(body.dateTo),sort_order:body.sort==='asc'?'asc':'desc'}));
       }
       case 'people_add_task': {
         if (!validId(body.userId)) throw bad();

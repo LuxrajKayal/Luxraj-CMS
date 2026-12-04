@@ -7,7 +7,7 @@ export type MemberProfile = {
   role: MemberRole; description: string; picture_state: 'unset' | 'pending' | 'returned' | 'published';
   pending_picture: string | null; approved_picture_url: string | null; previous_picture_url?: string | null; picture_comment: string; picture_review?: string | null; disabled: boolean; onboarding_completed?: boolean;
 };
-export type MemberAccount = { id: string; email: string; profile: MemberProfile | null };
+export type MemberAccount = { id: string; email: string; profile: MemberProfile | null; appCount?:number };
 export type MemberFields = Pick<MemberProfile, 'full_name' | 'birth_date' | 'gender' | 'qualifications' | 'role' | 'description'> & { email: string };
 export type MemberApp = { id: string; name: string };
 export type Assignment = MemberApp & { repository_id: number; branch: string; application: string; inputs: string[] };
@@ -19,6 +19,8 @@ export type MemberTask = { id: string; user_id: string; task_type: string; descr
   commit_sha: string | null; commit_repository: string | null; commit_branch: string | null; force_completed_at?: string|null; force_completed_by?:string|null; force_completion_reason?:string|null };
 export type Submission = { id: string; task_id: string; user_id: string; role: MemberRole; full_name: string;
   created_at: string; seen: boolean; files: MemberFile[] };
+export type TaskActivity = {id:number;task_id:string;event:string;status:TaskState;detail:string;created_at:string};
+export type TaskRecord = {task:MemberTask;activity:TaskActivity[];submissions:Submission[]};
 export type MemberHome = { profile: MemberProfile; apps: MemberApp[]; tasks: MemberTask[]; drafts: MemberFile[]; links?: { task_id: string; file_id: string }[]; draftBytes?: number; draftCount?:number; counts?:Partial<Record<TaskState,number>> };
 export type DraftLink = { submissionId: string } | { pictureId: string; pictureUrl: string };
 export const pictureFilename = (user: string, picture: string) => user + '-' + picture + '.webp';
@@ -54,7 +56,8 @@ export type MemberCalls = {
   member_save: [{ appId: string | null; file: MemberOutput }, { id: string }];
   member_upload_draft: [{ file: MemberOutput; taskId?: string }, { id: string }];
   member_submit: [{ taskId: string; files: string[] }, { id: string }];
-  people_list: [{page?:number;search?:string;role?:string}, { accounts: MemberAccount[];total?:number }];
+  member_task_record: [{taskId:string},TaskRecord];
+  people_list: [{page?:number;search?:string;role?:string;status?:string;includeAppCounts?:boolean}, { accounts: MemberAccount[];total?:number }];
   people_save: [{ id?: string; fields: MemberFields; password?: string }, { id: string }];
   people_delete: [{ id: string }, { deleted: true }];
   people_apps: [{ userId: string }, { apps: Assignment[] }];
@@ -62,6 +65,9 @@ export type MemberCalls = {
   people_unassign: [{ userId: string; id: string }, { deleted: true }];
   people_tasks: [{mode?:'manage'|'terminated'|'review'|'history';page?:number;search?:string;status?:string}, { tasks: MemberTask[]; submissions: Submission[];total?:number }];
   people_review_counts: [object,{pendingTasks:number;pendingProfiles:number;unread:number;latestSubmission?:string}];
+  people_task_directory: [{page:number;search:string;status:string;userId?:string;role?:string;type?:string;dateFrom?:string;dateTo?:string;sort?:'asc'|'desc'}, {tasks:MemberTask[];total:number;counts:Record<'all'|'active'|'submitted'|'completed'|'terminated',number>}];
+  people_task_record: [{taskId:string},TaskRecord];
+  people_edit_task: [{taskId:string;userId:string;type:string;description:string;expectedStatus:TaskState},{saved:true}];
   people_add_task: [{ userId: string; type: string; description: string; timeZone: string }, { id: string }];
   people_decide: [{ taskId: string; submissionId: string | null; decision: 'returned' | 'rejected' | 'terminated'; comment: string }, { saved: true }];
   people_seen: [{ id: string }, { saved: true }];
