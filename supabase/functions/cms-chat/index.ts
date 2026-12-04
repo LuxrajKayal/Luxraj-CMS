@@ -11,7 +11,11 @@ const config = () => {
   const store = client.storage.from(bucket);
   const rpc = async (actor: string, op: string, args: Args = {}) => {
     const {data,error} = await client.rpc('cms_chat_rpc',{actor,op,args});
-    if(error) throw new Error(error.message);
+    if(error){
+      // Log only the allowlisted operation and SQLSTATE; never tokens, message text or user data.
+      if(!error.message.startsWith('chat_')) console.error('cms-chat rpc failed',JSON.stringify({operation:op,code:error.code}));
+      throw new Error(error.message);
+    }
     return data;
   };
   const authorize = async (actor: string) => {
@@ -141,6 +145,7 @@ const config = () => {
       return json(result);
     }catch(e){
       const code=errorCode(e);
+      if(code==='chat_unavailable')console.error('cms-chat request failed',JSON.stringify({kind:e instanceof Error?e.name:'unknown'}));
       return json({error:code},code==='chat_forbidden'||code==='chat_policy_required'?403:code==='chat_missing'?404:(code==='chat_quota'||code==='chat_database_quota')?409:code==='chat_unavailable'?503:400);
     }
   };
@@ -148,5 +153,5 @@ const config = () => {
 let handler:ReturnType<typeof config>|undefined;
 Deno.serve(req=>{
   try{handler??=config();return handler(req);}
-  catch{return Response.json({error:'chat_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}});}
+  catch{console.error('cms-chat initialization failed');return Response.json({error:'chat_unavailable'},{status:503,headers:{'Cache-Control':'no-store'}});}
 });
