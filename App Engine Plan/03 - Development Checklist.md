@@ -1,53 +1,63 @@
 # Section 3 — Development Checklist
 
+Phase 2 checkmarks verify the development-only interface using sample data. Live installation, native execution, permissions, file operations and persistence require Phase 3 verification.
+
 ### 3.1 — App Engine Entry Point
 
-- [ ] CMS sidebar entry point
-- [ ] App Engine sidebar icon
-- [ ] App Engine entry point positioning
-- [ ] App Engine main viewport
-- [ ] App Engine topbar
-- [ ] Create App card
-- [ ] Run App card
-- [ ] Assign Apps to Members card
-- [ ] Create App page navigation
-- [ ] Run App page navigation
-- [ ] Assign Apps page navigation
-- [ ] Existing CMS theme compatibility
+- [x] ~~CMS sidebar entry point~~
+- [x] ~~App Engine sidebar icon~~
+- [x] ~~App Engine entry point positioning~~
+- [x] ~~App Engine main viewport~~
+- [x] ~~App Engine topbar~~
+- [x] ~~Create App card~~
+- [x] ~~Run App card~~
+- [x] ~~Assign Apps to Members card~~
+- [x] ~~Create App page navigation~~
+- [x] ~~Run App page navigation~~
+- [x] ~~Assign Apps page navigation~~
 - [ ] Existing CMS sidebar collapse compatibility
 
 ### 3.2 — Create App Interface
 
-- [ ] Create App dedicated viewport
-- [ ] Create App topbar
-- [ ] Add Icon circular selection field
-- [ ] Application icon selection
+- [x] ~~Create App dedicated viewport~~
+- [x] ~~Create App topbar~~
+- [x] ~~Add Icon circular selection field~~
+- [x] ~~Application icon selection~~
 - [ ] Application icon preview
-- [ ] Application icon replacement
-- [ ] App Name input field
-- [ ] App Dependencies section
-- [ ] Select Files button
-- [ ] Native local file explorer integration
-- [ ] Multiple file selection
-- [ ] HTML file selection
-- [ ] CSS file selection
-- [ ] JavaScript file selection
-- [ ] Selected dependencies list
-- [ ] File-type icons
-- [ ] Individual dependency removal
-- [ ] Cancel button
-- [ ] Save button
-- [ ] Back button
-- [ ] Unsaved application changes confirmation
+- [x] ~~Application icon replacement~~
+- [x] ~~App Name input field~~
+- [x] ~~Optional description field~~
+- [x] ~~App Dependencies section~~
+- [x] ~~Select Files button~~
+- [x] ~~Native local file explorer integration~~
+- [x] ~~Multiple file selection~~
+- [x] ~~HTML file selection~~
+- [x] ~~CSS file selection~~
+- [x] ~~JavaScript file selection~~
+- [x] ~~Selected dependencies list~~
+- [x] ~~One required HTML file and at most one CSS file and one JavaScript file~~
+- [x] ~~File-type icons~~
+- [x] ~~Individual dependency removal~~
+- [x] ~~Cancel button~~
+- [x] ~~Save button~~
+- [x] ~~Back button~~
+- [x] ~~Unsaved application changes confirmation~~
+- [x] ~~Existing repository explorer for installation destination selection~~
+- [x] ~~Previously selected installation folder shown on the next creation~~
 
 ### 3.3 — Application Creation Engine
 
 - [ ] Unique application identification
 - [ ] Application name validation
 - [ ] Application dependency validation
-- [ ] Application source file storage in CMS repository
+- [ ] Automatic selection of the single HTML entry file
+- [ ] Original dependency filenames preserved
+- [ ] Embedded CSS and JavaScript support
+- [ ] Application source file storage in LuxrajKayal/Luxraj-CMS on main
 - [ ] Application icon storage
 - [ ] Dedicated application directory creation
+- [ ] App-named subfolder under the selected destination
+- [ ] Direct CMS commit after confirmed installation destination
 - [ ] Application registration
 - [ ] Application metadata storage
 - [ ] Application description storage
@@ -59,33 +69,33 @@
 
 ### 3.4 — Run Apps Interface
 
-- [ ] Run Apps dedicated viewport
-- [ ] Run Apps topbar
+- [x] ~~Run Apps dedicated viewport~~
+- [x] ~~Run Apps topbar~~
 - [ ] Installed applications list
-- [ ] Individual application rows
-- [ ] Application icon display
-- [ ] Application name display
-- [ ] Application description display
-- [ ] Editable application description
-- [ ] Run button for each application
-- [ ] Modify button for each application
-- [ ] Delete button for each application
-- [ ] Back button
+- [x] ~~Individual application rows~~
+- [x] ~~Application icon display~~
+- [x] ~~Application name display~~
+- [x] ~~Application description display~~
+- [x] ~~Editable application description~~
+- [x] ~~Run button for each application~~
+- [x] ~~Modify button for each application~~
+- [x] ~~Delete button for each application~~
+- [x] ~~Back button~~
 - [ ] Application list refresh after creation
 - [ ] Application list refresh after modification
 - [ ] Application list refresh after deletion
 
 ### 3.5 — Application Modification
 
-- [ ] Application modification viewport
+- [x] ~~Application modification viewport~~
 - [ ] Existing application icon retrieval
 - [ ] Existing application name retrieval
 - [ ] Existing application description retrieval
 - [ ] Existing application dependencies retrieval
 - [ ] Application icon modification
-- [ ] Application name modification
-- [ ] Application description modification
-- [ ] HTML file replacement
+- [x] ~~Application name modification~~
+- [x] ~~Application description modification~~
+- [x] ~~HTML file replacement~~
 - [ ] CSS file replacement
 - [ ] JavaScript file replacement
 - [ ] Dependency addition
@@ -99,7 +109,7 @@
 
 ### 3.6 — Application Deletion
 
-- [ ] Application deletion confirmation
+- [x] ~~Application deletion confirmation~~
 - [ ] Application source file removal
 - [ ] Application icon removal
 - [ ] Application metadata removal
@@ -111,22 +121,22 @@
 
 ### 3.7 — Application Execution Interface
 
-- [ ] Dedicated application execution viewport
-- [ ] Execution topbar
-- [ ] Running application name display
-- [ ] Maximum available application viewport
-- [ ] Existing CMS sidebar retention
-- [ ] Collapsible file-control sidebar
-- [ ] Sidebar expand button
-- [ ] Sidebar collapse button
-- [ ] Collapsed sidebar state
-- [ ] Expanded sidebar state
-- [ ] Automatic application viewport resizing
+- [x] ~~Dedicated application execution viewport~~
+- [x] ~~Execution topbar~~
+- [x] ~~Running application name display~~
+- [x] ~~Maximum available application viewport~~
+- [x] ~~Existing CMS sidebar retention~~
+- [x] ~~Collapsible file-control sidebar~~
+- [x] ~~Sidebar expand button~~
+- [x] ~~Sidebar collapse button~~
+- [x] ~~Collapsed sidebar state~~
+- [x] ~~Expanded sidebar state~~
+- [x] ~~Automatic application viewport resizing~~
 - [ ] Uninterrupted execution during sidebar expansion
 - [ ] Uninterrupted execution during sidebar collapse
-- [ ] Bottom execution log bar
-- [ ] Back button
-- [ ] Return to Run Apps page
+- [x] ~~Bottom execution log bar~~
+- [x] ~~Back button~~
+- [x] ~~Return to Run Apps page~~
 - [ ] Unsaved application output confirmation
 
 ### 3.8 — Native Application Runtime
@@ -163,17 +173,18 @@
 
 ### 3.9 — File-Control Sidebar
 
-- [ ] File Controls heading
-- [ ] Input section
-- [ ] Select from Local radio button
-- [ ] Select from Repository radio button
-- [ ] Output section
-- [ ] Save Locally radio button
-- [ ] Save as Draft radio button
-- [ ] Independent input mode selection
-- [ ] Independent output mode selection
+- [x] ~~File Controls heading~~
+- [x] ~~Input section~~
+- [x] ~~Select from Local radio button~~
+- [x] ~~Select from Repository radio button~~
+- [x] ~~Output section~~
+- [x] ~~Save Locally radio button~~
+- [x] ~~Save as Draft radio button~~
+- [x] ~~Independent input mode selection~~
+- [x] ~~File-control sidebar only on the right~~
+- [x] ~~Independent output mode selection~~
 - [ ] Application-specific mode persistence
-- [ ] Mode switching without application reload
+- [x] ~~Mode switching without application reload~~
 
 ### 3.10 — Local File Input
 
@@ -195,7 +206,7 @@
 
 - [ ] Repository input mode detection
 - [ ] Application file-selection interception
-- [ ] Existing CMS Windows-style file explorer integration
+- [x] ~~Existing CMS Windows-style file explorer integration~~
 - [ ] Repository selection
 - [ ] Branch selection
 - [ ] Repository folder navigation
@@ -241,13 +252,13 @@
 - [ ] Generated file MIME type preservation
 - [ ] Generated file integrity validation
 - [ ] Existing file-size limit compatibility
-- [ ] Generated output file list
-- [ ] Output destination selection
-- [ ] Existing CMS repository destination explorer
+- [x] ~~Generated output file list~~
+- [x] ~~Output destination selection~~
+- [x] ~~Existing CMS repository destination explorer~~
 - [ ] Repository destination path validation
 - [ ] Duplicate destination detection
 - [ ] Generated output discard option
-- [ ] Save Drafts button
+- [x] ~~Save Drafts button~~
 - [ ] Existing Supabase draft storage integration
 - [ ] Draft save status display
 - [ ] Draft save error handling
@@ -307,8 +318,8 @@
 ### 3.17 — Inter-Application File Communication
 
 - [ ] Inter-application file-transfer mechanism definition
-- [ ] Intermediate file storage mechanism definition
-- [ ] File-transfer interface definition
+- [ ] Existing CMS draft storage reuse for inter-application files
+- [ ] Draft access through existing Source Control or file access for Super Admin
 - [ ] Application output availability for other applications
 - [ ] Previous application output selection
 - [ ] Output-to-input file transfer
@@ -323,12 +334,12 @@
 - [ ] Transfer without manual upload
 - [ ] Transfer without intermediate GitHub commit
 - [ ] Inter-application file access authorization
-- [ ] Intermediate file cleanup
+- [ ] Super Admin management of saved inter-application drafts
 - [ ] File-transfer error handling
 
 ### 3.18 — Execution Log
 
-- [ ] Bottom execution log interface
+- [x] ~~Bottom execution log interface~~
 - [ ] Application execution log capture
 - [ ] Application console message capture
 - [ ] Application warning capture
@@ -339,43 +350,46 @@
 - [ ] Execution log timestamps
 - [ ] Application-specific log identification
 - [ ] Local browser log storage
-- [ ] Execution log storage limit definition
-- [ ] Execution log retention definition
-- [ ] Execution log clearing mechanism definition
+- [ ] Local execution log storage capped at 5 MB
+- [ ] Oldest log entries evicted first with no permanent history
+- [ ] No execution log transmission or server backup
 - [ ] CMS log separation
 - [ ] Execution log cleanup
 
 ### 3.19 — Application Assignment Interface
 
-- [ ] Assign Apps dedicated viewport
-- [ ] Assign Apps topbar
-- [ ] Members panel
+- [x] ~~Assign Apps dedicated viewport~~
+- [x] ~~Assign Apps topbar~~
+- [x] ~~Members panel~~
 - [ ] Existing CMS members list
-- [ ] Member search field
-- [ ] Member profile icon
-- [ ] Member name display
-- [ ] Member role display
-- [ ] Member selection
-- [ ] Selected member highlighting
-- [ ] Selected member information display
-- [ ] Available Apps section
+- [x] ~~Member search field~~
+- [x] ~~Member profile icon~~
+- [x] ~~Member name display~~
+- [x] ~~Member role display~~
+- [x] ~~Member selection~~
+- [x] ~~Selected member highlighting~~
+- [x] ~~Selected member information display~~
+- [x] ~~Available Apps section~~
 - [ ] Installed native applications list
-- [ ] Individual application checkboxes
-- [ ] Existing assignment checkbox population
-- [ ] Multiple application selection
-- [ ] Multiple application deselection
-- [ ] Assigned Apps section
-- [ ] Assigned application display
-- [ ] Individual assignment removal button
-- [ ] Remove All button
-- [ ] Cancel button
-- [ ] Save button
-- [ ] Back button
+- [x] ~~Individual application checkboxes~~
+- [x] ~~Existing assignment checkbox population~~
+- [x] ~~Authorized repository file selection interface~~
+- [x] ~~Authorized repository folder selection interface~~
+- [x] ~~Multiple application selection~~
+- [x] ~~Multiple application deselection~~
+- [x] ~~Assigned Apps section~~
+- [x] ~~Assigned application display~~
+- [x] ~~Individual assignment removal button~~
+- [x] ~~Remove All button~~
+- [x] ~~Cancel button~~
+- [x] ~~Save button~~
+- [x] ~~Back button~~
 
 ### 3.20 — Application Assignment Engine
 
 - [ ] Existing CMS user account integration
 - [ ] Native application assignment storage
+- [ ] Backend storage and enforcement of explicit repository, branch and path grants
 - [ ] Member-specific application assignment
 - [ ] Multiple applications assigned to one member
 - [ ] Single application assigned to multiple members
@@ -392,16 +406,18 @@
 
 ### 3.21 — Member-Side Application Access
 
-- [ ] Member-side Native App Engine access
-- [ ] Assigned native applications list
-- [ ] Assigned application icon display
-- [ ] Assigned application name display
-- [ ] Assigned application description display
-- [ ] Assigned application Run button
-- [ ] Member-side execution viewport
-- [ ] Member-side collapsible file-control sidebar
+- [x] ~~Member-side Native App Engine access~~
+- [x] ~~Assigned native applications list~~
+- [x] ~~Assigned application icon display~~
+- [x] ~~Assigned application name display~~
+- [x] ~~Assigned application description display~~
+- [x] ~~Assigned application Run button~~
+- [x] ~~Member-side execution viewport~~
+- [x] ~~Member-side collapsible file-control sidebar~~
 - [ ] Member-side local file input
 - [ ] Member-side authorized repository file input
+- [x] ~~Repository input picker with unsubmitted draft access~~
+- [ ] Submitted draft reopening and modification prevention
 - [ ] Member-side local file output
 - [ ] Member-side private draft output
 - [ ] Existing member submission workflow integration
@@ -410,6 +426,8 @@
 - [ ] Member-side local execution log
 - [ ] Unassigned application access prevention
 - [ ] Application assignment revocation enforcement
+- [ ] Member viewport refresh and running app closure when revocation is detected
+- [ ] Super Admin control of saved data retention and deletion
 
 ### 3.22 — Security and Authorization
 
@@ -447,8 +465,6 @@
 - [ ] Existing authentication compatibility
 - [ ] Existing Supabase services compatibility
 - [ ] Existing GitHub services compatibility
-- [ ] Existing light theme compatibility
-- [ ] Existing dark theme compatibility
 - [ ] Existing CMS responsive layout compatibility
 
 ### 3.24 — Testing and Verification

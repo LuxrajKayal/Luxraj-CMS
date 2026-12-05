@@ -138,33 +138,7 @@ The current Website Controls feature and its sandbox runtime should remain opera
 
 ## 5.5 — Application source storage
 
-I recommend storing installed applications in one dedicated directory inside the CMS repository.
-
-```text
-Luxraj-CMS/
-├── App Engine Plan/
-├── src/
-├── supabase/
-└── apps/
-    └── native/
-        ├── content-writer/
-        │   ├── icon.webp
-        │   ├── index.html
-        │   ├── styles.css
-        │   └── app.js
-        ├── metadata-builder/
-        │   ├── icon.webp
-        │   ├── index.html
-        │   ├── styles.css
-        │   └── app.js
-        └── image-optimizer/
-            ├── icon.webp
-            ├── index.html
-            ├── styles.css
-            └── app.js
-```
-
-Original dependency filenames should be preserved.
+Store applications on main in LuxrajKayal/Luxraj-CMS. The Super Admin selects a parent folder using the existing repository explorer. Save restores the last selected parent when available and prepares a subfolder named for the application. Preserve original filenames and accept one HTML entry file, at most one CSS file and at most one JavaScript file. Embedded dependencies stay in HTML. External CDN resources are supported under the browser’s policies.
 
 ### Application registry
 
@@ -176,7 +150,7 @@ The registry would contain only essential information:
 |---|---|
 | Application ID | Permanent unique identity |
 | Name | User-visible application name |
-| Description | Editable application description |
+| Description | Optional application description, editable in Run Apps and Modify App |
 | Directory path | Location of application files |
 | Entry HTML | Application's starting file |
 | Icon path | Application icon location |
@@ -198,10 +172,11 @@ The application installation workflow can be:
 
 1. Select application icon and dependencies.
 2. Validate application files.
-3. Prepare dedicated application directory.
-4. Save all application files to CMS repository.
-5. Register the installed application.
-6. Make application available in Run Apps and Assign Apps.
+3. Open the existing Windows-style repository explorer on Save and show the remembered parent folder when available.
+4. On confirmed destination, directly commit all files together under the application-named subfolder in LuxrajKayal/Luxraj-CMS on main.
+5. Register the installed Git revision and make the application available in Run Apps and Assign Apps.
+
+The CMS installation uses neither intermediate drafts nor a Source Control review. The owner-initiated direct commit applies to installation. Generated outputs use the regular draft and publishing workflow.
 
 All dependencies should be written as one application-level change rather than as independent, partially completed installations.
 
@@ -383,7 +358,7 @@ flowchart TD
 
 JavaScript module loading can use browser-native dynamic imports. However, local relative imports and resources must be resolved deliberately when source files are retrieved as bytes or Blob URLs.
 
-For the initial three-file application format, this can remain relatively simple. A general-purpose module bundler is unnecessary.
+The single HTML file is the entry point. Resolve references to the optional CSS and JavaScript by original filename and support embedded dependencies and external CDN resources. A module bundler is unnecessary.
 
 Source: [Existing Git workspace implementation](https://github.com/LuxrajKayal/Luxraj-CMS/blob/main/supabase/functions/github-workspace/git.ts).
 
@@ -426,7 +401,7 @@ Output
 ◉ Save as Draft
 ```
 
-The sidebar contains only the four approved options. All additional operations occur when the running application initiates them.
+The right sidebar contains only the four approved options. All additional operations occur when the running application initiates them.
 
 Unlike the existing engine, the input and output modes are independent.
 
@@ -595,9 +570,9 @@ No additional backend storage service is necessary for these functions.
 | Output destinations | LocalStorage |
 | Sidebar collapsed state | LocalStorage |
 | Execution logs | Bounded local browser storage |
-| Temporary generated files | IndexedDB |
+| Last installation parent folder | LocalStorage |
 
-LocalStorage can retain small configuration values across browser sessions. IndexedDB can store larger structured data and binary files. Both are browser-native facilities.
+LocalStorage can retain small configuration values across browser sessions. Generated files use the CMS draft system.
 
 Preferences should be associated with both the authenticated user and the application ID.
 
@@ -619,41 +594,15 @@ It should capture runtime initialization, application-reported messages, support
 
 The engine should not permanently override the global browser console, and logs should not contain credentials or confidential file contents.
 
-The retention period and storage limits remain to be finalized.
+Logs stay exclusively in the browser. Cap storage at 5 MB and remove the oldest entries first as space is needed. Do not keep permanent log history or transmit logs to a server.
 
-References: [MDN — Window.localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage), [MDN — IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API).
+References: [MDN — Window.localStorage](https://developer.mozilla.org/en-US/docs/Web/API/Window/localStorage).
 
 ## 5.15 — Inter-Application File Communication
 
-For this functionality, I recommend using the existing browser's IndexedDB instead of building a workflow orchestration engine.
+Reuse the CMS draft system. Super Admin can reopen generated drafts through Source Control or file access and choose when to commit them. Members use the picker in repository input mode for authorized repository files, folders and their own unsubmitted drafts. An unsubmitted draft may be opened in any application currently assigned to that member. On submission the draft is locked against reopening or modification by members. Saved data retention and deletion are controlled by the Super Admin.
 
-The browser can store `File` and `Blob` objects directly in IndexedDB.
-
-```mermaid
-flowchart TD
-    A[App 1: Content Writer] --> B[Temporary Browser File Store]
-    B --> C[App 2: Metadata Builder]
-    C --> B
-    B --> D[Available for subsequent apps]
-```
-
-The temporary file store would maintain only the necessary information:
-
-```text
-File ID
-Owner ID
-Source application ID
-Filename
-MIME type
-File contents
-Creation time
-```
-
-This would allow one application to finish, close and pass its generated file to another application.
-
-There would be no requirement for intermediate GitHub commits or Supabase uploads.
-
-The file-transfer interface is still an open decision. Since the approved sidebar contains exactly two input modes and two output modes, I have not added a third mode or an additional workflow page.
+Reuse repository input and Save as Draft for this workflow. Do not create a temporary file store, workflow engine, third mode or separate transfer page.
 
 ## 5.16 — Application assignment architecture
 
@@ -675,7 +624,7 @@ It is therefore not suitable for direct reuse as the native application assignme
 
 ### Recommended new database tables
 
-Only two new primary tables appear necessary for the core App Engine.
+Two primary tables cover the application registry and member assignments.
 
 **`cms_native_apps`**
 
@@ -698,7 +647,7 @@ Only two new primary tables appear necessary for the core App Engine.
 | `user_id` | Existing CMS member |
 | `app_id` | Installed native application |
 
-The assignment table requires only a relationship between an existing member and an existing installed application.
+Keep the relationship between existing members and installed apps independent of Sandbox assignments. Store explicit member repository grants for a repository, branch, and individual file or folder path. Enforce those grants on the backend when listing directories and reading files.
 
 No new role system, account system or team management system is necessary.
 
@@ -746,9 +695,9 @@ Members cannot directly call the administrator's `file_manager_tree` and `file_s
 
 Therefore, unrestricted reuse of the administrator's repository explorer for members would not work.
 
-A member-authorized file-browsing and retrieval operation will be needed for native applications. Its repository and file scope must be defined before implementation.
+A member-authorized file-browsing and retrieval operation will be needed for native applications. Scope each request to the repository, branch and file or folder explicitly authorized by the Super Admin. A folder grant applies to files within that folder. Native assignment alone grants no repository access.
 
-Similarly, the existing `member_save` operation validates sandbox assignment identifiers. Native applications require an adapted member-save operation that validates native assignments while reusing the existing private member file storage.
+Similarly, the existing `member_save` operation validates sandbox assignment identifiers. Native applications require an adapted member-save operation that validates native assignments while reusing the existing private member file storage and existing submission and review. Members cannot commit or delete repository files. When revocation is detected, refresh the member viewport, close the running app and remove it from the launcher. Saved data remains under Super Admin control.
 
 Source: [Existing member authorization and application operations](https://github.com/LuxrajKayal/Luxraj-CMS/blob/main/supabase/functions/github-workspace/members.ts).
 
@@ -842,10 +791,10 @@ This is achievable by retrieving installed application dependencies dynamically 
 
 ### Experimental branch
 
-The `luxraj-experiment` branch is a **dedicated development workspace**, not a demonstration or preview branch.
+The `luxraj-experiment-2` branch is a **dedicated development workspace**, not a demonstration or preview branch.
 
-- All Native App Engine development will take place in `luxraj-experiment`.
-- The existing `main` branch will serve as the architectural reference and remain untouched.
+- All Native App Engine development will take place in `luxraj-experiment-2`.
+- Codex works exclusively on `luxraj-experiment-2`. The owner-authorized CMS installation target in Phase 3 is `main`; Phase 2 performs no application publishing.
 - No separate public-facing experimental CMS or GitHub Pages deployment is required.
 - Development, integration and checklist-based verification will take place in the experimental working environment.
 - Generative AI will not commit or push development changes, as specified in Section 4.
@@ -853,13 +802,13 @@ The `luxraj-experiment` branch is a **dedicated development workspace**, not a d
 
 The architecture will be designed for actual production functionality, not demonstration purposes.
 
-The `luxraj-experiment` branch does not automatically publish a separate experimental CMS through the current push-triggered deployment workflow.
+The `luxraj-experiment-2` branch does not automatically publish a separate experimental CMS through the current push-triggered deployment workflow.
 
 A local development environment is the simplest option during development.
 
 The backend is a separate deployment concern. The experimental Git branch does not automatically isolate the production Supabase database or deployed Edge Functions. Deploying experimental Edge Function changes or database migrations to the production Supabase project could affect the live CMS even while `main` remains untouched.
 
-An experimental backend environment or carefully controlled compatible backend changes will therefore be necessary before end-to-end testing. The production GitHub Pages workflow should not be changed merely to test this feature.
+Phase 3 will extend the existing Luxraj CMS Supabase project and Edge Function while preserving existing functionality and data. Phase 2 uses an interface preview and deploys no backend changes. The production GitHub Pages workflow is unchanged.
 
 ## 5.21 — Reusability assessment
 
@@ -878,7 +827,7 @@ An experimental backend environment or carefully controlled compatible backend c
 | Application creation and registry | New implementation |
 | Native browser runtime | New implementation |
 | Application assignment | New independent implementation |
-| Inter-application file transfer | New implementation |
+| Inter-application files | Reuse existing drafts and extend file selection |
 | Preferences and local logs | New implementation |
 
 The research confirms that the project does not require rebuilding the CMS's core infrastructure.
@@ -887,9 +836,9 @@ The genuinely new engineering work is concentrated around native application exe
 
 ## 5.22 — Recommended development sequence
 
-The implementation should progress in dependency order, while using the existing 414-item checklist as the source of truth.
+The implementation should progress in dependency order, using the Development Checklist as the sole verification source. Phase 2 covers only the interface. The sequence below describes component dependencies for the larger implementation, including Phase 3 functionality.
 
-| Phase | Implementation |
+| Step | Implementation |
 |---|---|
 | 1 | CMS entry point and page navigation |
 | 2 | Create App and Run Apps interfaces |
@@ -926,7 +875,7 @@ No separate verification checklist or unnecessary development tracking system sh
 | File explorer | Existing RepositoryFilePicker |
 | File representation | File, Blob and DataTransfer |
 | User preferences | LocalStorage |
-| Temporary inter-app files | IndexedDB |
+| Inter-app file access | Existing CMS draft system |
 | Backend communication | Existing Edge Function |
 | Output drafts | Existing CMS draft engine |
 | Publishing | Existing Source Control |
@@ -935,14 +884,14 @@ No new third-party runtime framework is proposed.
 
 ## 5.24 — Architectural decisions
 
-The following matters were identified during the architecture discussion. The recommended architecture has been accepted as the planning direction, with detailed implementation contracts and the member repository input scope to be defined as required.
+The following matters were identified during the architecture discussion. The recommended architecture has been accepted as the planning direction, with detailed implementation contracts to be finalized in Phase 3.
 
 | Decision | Recommended direction |
 |---|---|
 | Native application rendering | Shadow DOM |
 | Application JavaScript convention | Small mount and cleanup interface |
 | Application registry | Supabase metadata, GitHub source files |
-| Inter-application temporary storage | IndexedDB |
+| Inter-application file communication | Existing drafts and existing file access |
 | Member repository input permissions | Explicitly authorized repository and file scope |
 
 The first two decisions are particularly important because they determine how future applications must be written and how easily existing HTML applications can be adapted.
@@ -960,7 +909,7 @@ It is to develop a lightweight native application host that uses the existing br
 | Native Application Runtime | HTML, CSS and JavaScript inside the CMS |
 | GitHub | Permanent application source storage |
 | Supabase | Registry, assignments and existing CMS services |
-| Browser Storage | Preferences, execution logs and temporary file communication |
+| Browser Storage | Preferences and bounded local execution logs |
 
 **The engine remains simple because it reuses what already exists instead of recreating it.**
 
@@ -970,4 +919,4 @@ It is to develop a lightweight native application host that uses the existing br
 
 This is a source-code-based architecture assessment, not a live runtime test. The proposed file structure, database schema and runtime conventions are the planning direction; detailed implementation remains to be completed.
 
-No repository application files, database records or deployment configurations were modified during the architecture research. Development must take place in `luxraj-experiment` according to Section 4.
+Phase 2 prepares interface interactions in `luxraj-experiment-2`. Phase 3 requires separate owner authorization for functional integration. Section 4 governs AI verification, commits and pushes.

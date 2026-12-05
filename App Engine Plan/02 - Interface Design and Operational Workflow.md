@@ -7,7 +7,7 @@ The illustrations represent the intended interface structure, navigation, contro
 
 ## 2.1 — App Engine Entry Point
 
-**Reference:** `Luxraj CMS App Engine Dashboard.webp`
+**Reference:** `Luxraj CMS App Engine Dashboard.png`
 
 The App Engine will be accessible from the existing CMS sidebar, positioned between Source Control and Users & Permissions.
 
@@ -25,7 +25,7 @@ There will be no additional dashboards, statistics, activity histories or unnece
 
 ## 2.2 — Application Creation Page
 
-**Reference:** `Luxraj CMS Create App Interface.webp`
+**Reference:** `Luxraj CMS Create App Interface.png`
 
 Selecting Create App from the entry page will open the application creation viewport.
 
@@ -35,24 +35,25 @@ Selecting Create App from the entry page will open the application creation view
 |---|---|
 | Add Icon | Select an image to represent the application |
 | App Name | Enter the application name |
-| App Dependencies | Select HTML, CSS and JavaScript files |
+| Description | Optionally describe the application |
+| App Dependencies | Select one HTML entry file, up to one CSS file and up to one JavaScript file |
 | Select Files | Open the native local file explorer |
 | Selected Files | Display the selected application dependencies |
 | Remove File | Remove an incorrectly selected dependency |
 | Cancel | Cancel the current creation operation |
-| Save | Save and register the application |
+| Save | Open the repository explorer to choose the installation folder |
 | Back | Return to the App Engine entry page |
 
 ### Creation workflow
 
 1. Select Create App
 2. Add application icon
-3. Enter application name
-4. Select HTML, CSS and JavaScript files
-5. Review selected dependencies
-6. Save application
-7. Store source files in the CMS repository
-8. Register application for execution and assignment
+3. Enter the application name and an optional description.
+4. Select and review the application files. The single HTML file is the entry point. Its embedded CSS and JavaScript stay inline. Preserve original filenames and support external CDN resources.
+5. Select Save to open the existing Windows-style repository explorer at the previously selected folder, when available.
+6. Confirm the destination in LuxrajKayal/Luxraj-CMS on main. Commit the files directly in a subfolder named for the application, then register the app and show it in Run Apps and Assign Apps.
+
+Installation uses direct CMS publishing after destination confirmation. Generated app outputs continue to use the established draft and Source Control workflows.
 
 Once successfully saved, the application will become an installed application within Luxraj CMS.
 
@@ -60,7 +61,7 @@ The application source files will reside within the CMS repository itself, indep
 
 ## 2.3 — Run Apps Page
 
-**Reference:** `Luxraj CMS Run Apps Dashboard.webp`
+**Reference:** `Luxraj CMS Run Apps Dashboard.png`
 
 The Run Apps page will serve as the application launcher and management interface.
 
@@ -76,7 +77,7 @@ All installed applications will be displayed vertically. Each application will o
 
 *Conceptual representation of the selected Run Apps layout.*
 
-Each application row will contain its icon, name, editable description, Run button, Modify button and Delete button.
+Each application row contains its icon, name, optional description, Run, Modify and Delete. The description can be edited directly on the row. Modify also allows the description to be added, changed or cleared.
 
 ### Management workflow
 
@@ -102,7 +103,7 @@ No iframe, sandbox or additional application execution server will be used.
 
 ### Viewport structure
 
-The execution page will consist of the existing CMS sidebar, topbar, native application viewport, collapsible file-control sidebar, execution log and Back control.
+The execution page will consist of the existing CMS sidebar, topbar, native application viewport, a collapsible file-control sidebar exclusively on the right, a bottom execution log and Back. File selection opens a dialog on demand.
 
 The application itself will determine the appearance and functionality of its internal interface. The App Engine will not impose application-specific forms, buttons, layouts or processing logic.
 
@@ -171,7 +172,7 @@ The selected repository files will be retrieved and supplied to the application.
 
 The application should receive standard browser-compatible file objects regardless of the selected input source, where the supported interception mechanism permits.
 
-The previous input mode, repository, branch, file selections and relevant fields will be remembered for subsequent use. Persistent access to local files remains subject to browser permissions.
+In repository mode, the picker also provides access to permitted drafts. Members see only explicitly authorized repository files and folders and their own unsubmitted drafts. The previous input mode, repository, branch, file selections and relevant fields will be remembered for subsequent use. Persistent access to local files remains subject to browser permissions.
 
 ## 2.6 — Application Output Workflow
 
@@ -208,26 +209,13 @@ The input and output modes will operate independently.
 
 ## 2.7 — Inter-Application File Communication
 
-The App Engine will support communication between independently installed applications through generated files.
+Use the existing CMS draft workflow. The Super Admin can reopen generated drafts through Source Control or file access and can choose to commit them. A member can open any of their unsubmitted drafts from the existing repository input mode in any app assigned to them. Submission locks the draft against member reopening and changes.
 
-```mermaid
-flowchart TD
-    A["Application 1 — Content Writer"] --> F1[article.html]
-    F1 --> B["Application 2 — Metadata Builder"]
-    B --> F2[article.html]
-    F2 --> C["Application 3 — HTML Validator"]
-    C --> F3[article.html]
-```
-
-An output generated by one application can be supplied as an input to another application without requiring an intermediate GitHub commit or manual download and upload.
-
-The individual applications will remain independent. The App Engine will facilitate the file transfer without interpreting the applications' internal functionality.
-
-The precise file-transfer control and intermediate storage mechanism are not yet finalized in the illustrations. No additional workflow builder is required by the current interface plan.
+Draft selection uses the file picker workflow. There is no additional mode, workflow builder or temporary file store.
 
 ## 2.8 — Application Assignment Page
 
-**Reference:** `Luxraj CMS App Assignment Dashboard(1).webp`
+**Reference:** `Luxraj CMS App Assignment Dashboard.webp`
 
 Selecting Assign Apps to Members from the entry page will open the application assignment viewport.
 
@@ -250,7 +238,7 @@ Selecting or deselecting applications and saving will update that member's assig
 
 The existing Sandbox application assignment system will remain independent and unaffected. Both assignment systems will utilize the same existing CMS user accounts.
 
-Native application assignment must not automatically grant additional repository or administrator permissions.
+The Super Admin uses the repository picker to authorize specific repository files and folders for the selected member. Members have no repository commit or deletion permission. Detecting assignment revocation closes the affected app, removes it from the launcher, and refreshes the member viewport. The Super Admin controls retention or deletion of CMS-stored data.
 
 ## 2.9 — Execution Log
 
@@ -258,7 +246,7 @@ The execution log will be available at the bottom of the execution viewport, as 
 
 Execution logs will be stored locally in the user's browser. Their purpose is to assist with application execution diagnostics without creating an unnecessary server-side logging system.
 
-The log storage limit, retention period and clearing mechanism remain to be defined.
+Logs remain in the browser and are capped at 5 MB. Evict the oldest entries first as space is needed. There is no permanent log history or server backup.
 
 ## 2.10 — Complete Interface Navigation
 
@@ -279,7 +267,7 @@ flowchart TD
 | Principle | Requirement |
 |---|---|
 | Simplicity | No unnecessary interface elements |
-| Consistency | Retain existing CMS design language |
+| Consistency | Retain the existing CMS appearance and allow applications to style their own content |
 | Usability | Minimum steps to accomplish an operation |
 | Viewport priority | Maximum space for the running application |
 | Native execution | Browser-based, without iframe or sandbox |
@@ -294,7 +282,7 @@ flowchart TD
 
 The six selected illustrations will be treated as interface references rather than pixel-perfect implementation specifications.
 
-Where an illustration differs from an explicit workflow instruction, the explicit instruction will take precedence. In particular, the execution log must remain at the bottom as originally specified, and the file-control sidebar must contain only the agreed input and output mode selectors.
+Where an illustration differs from an explicit workflow instruction, the explicit instruction will take precedence. In particular, the execution log must remain at the bottom as originally specified, and the right-hand file-control sidebar must contain only the agreed input and output mode selectors. The sample Stop, Restart and Open in New Tab controls are outside the approved interface. Keep the existing CMS navigation, including Code Injector.
 
 Sample applications, member names and article content shown in the illustrations are demonstration data.
 

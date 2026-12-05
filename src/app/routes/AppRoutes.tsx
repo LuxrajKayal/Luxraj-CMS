@@ -34,6 +34,7 @@ const PendingReviews = lazy(() => import('../../features/people/UsersPermissions
 const MemberProfilePage = lazy(() => import('../../features/people/MemberWorkspace').then(module => ({ default: module.MemberProfilePage })));
 const MemberTasksPage = lazy(() => import('../../features/people/MemberWorkspace').then(module => ({ default: module.MemberTasksPage })));
 const MemberWorkstation = lazy(() => import('../../features/people/MemberWorkspace').then(module => ({ default: module.MemberWorkstation })));
+const AppEngine = lazy(() => import('../../features/app-engine/AppEngine'));
 
 // The live CMS stays usable with Task 5 authorization until the GitHub App backend is configured.
 const githubConnectionEnabled = import.meta.env.DEV || import.meta.env.VITE_GITHUB_CONNECTION_ENABLED === 'true';
@@ -52,6 +53,7 @@ export function AppRoutes() {
         <Route path="drafts" element={<MemberDraftsPage />} />
         <Route path="profile" element={<MemberProfilePage />} />
         <Route path="workstation" element={<MemberWorkstation />} />
+        {import.meta.env.DEV && <Route path="app-engine/*" element={<AppEngine member />} />}
         <Route path="tasks" element={<MemberTasksPage />} />
         <Route path="chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
       </Route>
@@ -65,6 +67,7 @@ export function AppRoutes() {
           </Route>
         </Route>
         <Route element={<DashboardLayout />}>
+          {import.meta.env.DEV && <Route path="/app-engine/*" element={<Suspense fallback={<p role="status">Loading App Engine…</p>}><AppEngine /></Suspense>} />}
           <Route path="/users-permissions" element={<Suspense fallback={<p role="status">Loading Users &amp; Permissions…</p>}>
             <UsersPermissionsPage />
           </Suspense>} />

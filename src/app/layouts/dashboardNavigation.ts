@@ -5,6 +5,7 @@ export const dashboardNavigation = [
   { label: 'File Manager', path: '/file-manager' },
   { label: 'Website Controls', path: '/website-controls' },
   { label: 'Source Control', path: '/source-control' },
+  ...(import.meta.env.DEV ? [{ label: 'App Engine', path: '/app-engine' }] : []),
   { label: 'Code Injector', path: '/code-injector' },
   { label: 'Users & Permissions', path: '/users-permissions' },
   { label: 'Pending Reviews', path: '/pending-reviews' },

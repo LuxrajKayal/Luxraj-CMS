@@ -5,11 +5,11 @@ import './dashboard-layout.css';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthProvider';
 import { useEditBuffers } from '../../features/workspace/EditBuffers';
-import { AppWindow, Braces, FileSearch, Folder, FolderUp, GitBranch, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users, MessageSquare } from 'lucide-react';
+import { AppWindow, Box, Braces, FileSearch, Folder, FolderUp, GitBranch, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users, MessageSquare } from 'lucide-react';
 import { Brand } from '../../shared/ui/Brand';
 import { pendingChangesEvent, workspaceRequest, memberRequest } from '../../features/workspace/api';
 
-const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, FileSearch, Users, ListChecks, MessageSquare, Settings];
+const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, ...(import.meta.env.DEV ? [Box] : []), FileSearch, Users, ListChecks, MessageSquare, Settings];
 
 export function DashboardLayout() {
   const { signOut, message, session } = useAuth();
