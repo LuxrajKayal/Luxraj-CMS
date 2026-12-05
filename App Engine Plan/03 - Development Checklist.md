@@ -1,6 +1,6 @@
 # Section 3 — Development Checklist
 
-Phase 2 checkmarks verify the development-only interface using sample data. Live installation, native execution, permissions, file operations and persistence require Phase 3 verification.
+Phase 2 checkmarks cover the approved interface. Phase 3 checkmarks cover local implementation checks in TypeScript, isolated Chrome, or isolated PostgreSQL. Live GitHub and Supabase integration and final owner testing remain pending.
 
 ### 3.1 — App Engine Entry Point
 
@@ -47,11 +47,11 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 
 ### 3.3 — Application Creation Engine
 
-- [ ] Unique application identification
+- [x] ~~Unique application identification~~
 - [ ] Application name validation
-- [ ] Application dependency validation
-- [ ] Automatic selection of the single HTML entry file
-- [ ] Original dependency filenames preserved
+- [x] ~~Application dependency validation~~
+- [x] ~~Automatic selection of the single HTML entry file~~
+- [x] ~~Original dependency filenames preserved~~
 - [ ] Embedded CSS and JavaScript support
 - [ ] Application source file storage in LuxrajKayal/Luxraj-CMS on main
 - [ ] Application icon storage
@@ -132,8 +132,8 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [x] ~~Collapsed sidebar state~~
 - [x] ~~Expanded sidebar state~~
 - [x] ~~Automatic application viewport resizing~~
-- [ ] Uninterrupted execution during sidebar expansion
-- [ ] Uninterrupted execution during sidebar collapse
+- [x] ~~Uninterrupted execution during sidebar expansion~~
+- [x] ~~Uninterrupted execution during sidebar collapse~~
 - [x] ~~Bottom execution log bar~~
 - [x] ~~Back button~~
 - [x] ~~Return to Run Apps page~~
@@ -142,18 +142,18 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 ### 3.8 — Native Application Runtime
 
 - [ ] Application source file retrieval
-- [ ] HTML loading
-- [ ] HTML rendering
-- [ ] CSS loading
-- [ ] CSS application
-- [ ] JavaScript loading
-- [ ] JavaScript execution
-- [ ] Application dependency loading order
-- [ ] Relative dependency path resolution
-- [ ] Native browser execution
-- [ ] Execution without iframe
-- [ ] Execution without sandbox
-- [ ] Execution without additional server
+- [x] ~~HTML loading~~
+- [x] ~~HTML rendering~~
+- [x] ~~CSS loading~~
+- [x] ~~CSS application~~
+- [x] ~~JavaScript loading~~
+- [x] ~~JavaScript execution~~
+- [x] ~~Application dependency loading order~~
+- [x] ~~Relative dependency path resolution~~
+- [x] ~~Native browser execution~~
+- [x] ~~Execution without iframe~~
+- [x] ~~Execution without sandbox~~
+- [x] ~~Execution without additional server~~
 - [ ] Browser API compatibility
 - [ ] Internet communication compatibility
 - [ ] External JavaScript library compatibility
@@ -161,14 +161,14 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [ ] External API communication compatibility
 - [ ] Application CSS conflict prevention
 - [ ] Application JavaScript conflict prevention
-- [ ] CMS service communication
-- [ ] Application initialization
+- [x] ~~CMS service communication~~
+- [x] ~~Application initialization~~
 - [ ] Application execution error handling
-- [ ] Application termination
-- [ ] Application resource cleanup
-- [ ] Application event listener cleanup
+- [x] ~~Application termination~~
+- [x] ~~Application resource cleanup~~
+- [x] ~~Application event listener cleanup~~
 - [ ] Application timer cleanup
-- [ ] Application stylesheet cleanup
+- [x] ~~Application stylesheet cleanup~~
 - [ ] Safe application switching
 
 ### 3.9 — File-Control Sidebar
@@ -183,13 +183,13 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [x] ~~Independent input mode selection~~
 - [x] ~~File-control sidebar only on the right~~
 - [x] ~~Independent output mode selection~~
-- [ ] Application-specific mode persistence
+- [x] ~~Application-specific mode persistence~~
 - [x] ~~Mode switching without application reload~~
 
 ### 3.10 — Local File Input
 
-- [ ] Application-initiated file selection detection
-- [ ] Local input mode detection
+- [x] ~~Application-initiated file selection detection~~
+- [x] ~~Local input mode detection~~
 - [ ] Native browser file picker invocation
 - [ ] Operating system file explorer integration
 - [ ] Single file selection support
@@ -204,8 +204,8 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 
 ### 3.11 — Repository File Input
 
-- [ ] Repository input mode detection
-- [ ] Application file-selection interception
+- [x] ~~Repository input mode detection~~
+- [x] ~~Application file-selection interception~~
 - [x] ~~Existing CMS Windows-style file explorer integration~~
 - [ ] Repository selection
 - [ ] Branch selection
@@ -238,18 +238,18 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 
 ### 3.13 — Save as Draft Output
 
-- [ ] Draft output mode detection
-- [ ] Application-generated file capture
-- [ ] Blob-based download capture
+- [x] ~~Draft output mode detection~~
+- [x] ~~Application-generated file capture~~
+- [x] ~~Blob-based download capture~~
 - [ ] Data URL-based download capture
 - [ ] Programmatic download capture
-- [ ] Explicit application output support
+- [x] ~~Explicit application output support~~
 - [ ] Multiple generated file capture
-- [ ] Text file capture
+- [x] ~~Text file capture~~
 - [ ] Binary file capture
-- [ ] Generated filename preservation
-- [ ] Generated file extension preservation
-- [ ] Generated file MIME type preservation
+- [x] ~~Generated filename preservation~~
+- [x] ~~Generated file extension preservation~~
+- [x] ~~Generated file MIME type preservation~~
 - [ ] Generated file integrity validation
 - [ ] Existing file-size limit compatibility
 - [x] ~~Generated output file list~~
@@ -260,7 +260,7 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [ ] Generated output discard option
 - [x] ~~Save Drafts button~~
 - [ ] Existing Supabase draft storage integration
-- [ ] Draft save status display
+- [x] ~~Draft save status display~~
 - [ ] Draft save error handling
 - [ ] Unsaved output protection
 
@@ -286,31 +286,31 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 
 ### 3.15 — File Operation Interception
 
-- [ ] Native application file-operation detection
-- [ ] Application-specific file-input interception
-- [ ] Application-specific download interception
+- [x] ~~Native application file-operation detection~~
+- [x] ~~Application-specific file-input interception~~
+- [x] ~~Application-specific download interception~~
 - [ ] Detached download element handling
-- [ ] Blob URL lifecycle handling
-- [ ] Application file-operation scope detection
+- [x] ~~Blob URL lifecycle handling~~
+- [x] ~~Application file-operation scope detection~~
 - [ ] CMS file operations protection
-- [ ] File interception activation
+- [x] ~~File interception activation~~
 - [ ] File interception deactivation
-- [ ] File interception cleanup on application closure
+- [x] ~~File interception cleanup on application closure~~
 - [ ] Existing Sandbox interception independence
 
 ### 3.16 — Application Preferences and Persistence
 
-- [ ] Individual application preference storage
-- [ ] Individual user preference separation
-- [ ] Last selected input mode preservation
-- [ ] Last selected output mode preservation
+- [x] ~~Individual application preference storage~~
+- [x] ~~Individual user preference separation~~
+- [x] ~~Last selected input mode preservation~~
+- [x] ~~Last selected output mode preservation~~
 - [ ] Last selected repository preservation
 - [ ] Last selected branch preservation
 - [ ] Last selected repository folder preservation
 - [ ] Last selected repository files preservation
 - [ ] Last selected output destination preservation
 - [ ] Previously added selection fields preservation
-- [ ] File-control sidebar state preservation
+- [x] ~~File-control sidebar state preservation~~
 - [ ] Preference restoration on application reopening
 - [ ] Preference restoration after browser refresh
 - [ ] Local file reselection and permission handling
@@ -341,19 +341,19 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 
 - [x] ~~Bottom execution log interface~~
 - [ ] Application execution log capture
-- [ ] Application console message capture
+- [x] ~~Application console message capture~~
 - [ ] Application warning capture
 - [ ] Application error capture
-- [ ] Application initialization log
-- [ ] Application termination log
-- [ ] File operation log
-- [ ] Execution log timestamps
-- [ ] Application-specific log identification
-- [ ] Local browser log storage
-- [ ] Local execution log storage capped at 5 MB
-- [ ] Oldest log entries evicted first with no permanent history
-- [ ] No execution log transmission or server backup
-- [ ] CMS log separation
+- [x] ~~Application initialization log~~
+- [x] ~~Application termination log~~
+- [x] ~~File operation log~~
+- [x] ~~Execution log timestamps~~
+- [x] ~~Application-specific log identification~~
+- [x] ~~Local browser log storage~~
+- [x] ~~Local execution log storage capped at 5 MB~~
+- [x] ~~Oldest log entries evicted first with no permanent history~~
+- [x] ~~No execution log transmission or server backup~~
+- [x] ~~CMS log separation~~
 - [ ] Execution log cleanup
 
 ### 3.19 — Application Assignment Interface
@@ -388,20 +388,20 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 ### 3.20 — Application Assignment Engine
 
 - [ ] Existing CMS user account integration
-- [ ] Native application assignment storage
-- [ ] Backend storage and enforcement of explicit repository, branch and path grants
-- [ ] Member-specific application assignment
-- [ ] Multiple applications assigned to one member
+- [x] ~~Native application assignment storage~~
+- [x] ~~Backend storage and enforcement of explicit repository, branch and path grants~~
+- [x] ~~Member-specific application assignment~~
+- [x] ~~Multiple applications assigned to one member~~
 - [ ] Single application assigned to multiple members
 - [ ] Existing assignment retrieval
-- [ ] Assignment modification
+- [x] ~~Assignment modification~~
 - [ ] Individual assignment removal
-- [ ] Complete assignment removal
+- [x] ~~Complete assignment removal~~
 - [ ] Assignment save confirmation
-- [ ] Assignment persistence
+- [x] ~~Assignment persistence~~
 - [ ] Assignment synchronization after application modification
 - [ ] Assignment cleanup after application deletion
-- [ ] Independent native application assignment system
+- [x] ~~Independent native application assignment system~~
 - [ ] Existing Sandbox assignment system preservation
 
 ### 3.21 — Member-Side Application Access
@@ -417,16 +417,16 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [ ] Member-side local file input
 - [ ] Member-side authorized repository file input
 - [x] ~~Repository input picker with unsubmitted draft access~~
-- [ ] Submitted draft reopening and modification prevention
+- [x] ~~Submitted draft reopening and modification prevention~~
 - [ ] Member-side local file output
 - [ ] Member-side private draft output
 - [ ] Existing member submission workflow integration
 - [ ] Member-side inter-application file communication
 - [ ] Member-side application preference persistence
 - [ ] Member-side local execution log
-- [ ] Unassigned application access prevention
-- [ ] Application assignment revocation enforcement
-- [ ] Member viewport refresh and running app closure when revocation is detected
+- [x] ~~Unassigned application access prevention~~
+- [x] ~~Application assignment revocation enforcement~~
+- [x] ~~Member viewport refresh and running app closure when revocation is detected~~
 - [ ] Super Admin control of saved data retention and deletion
 
 ### 3.22 — Security and Authorization
@@ -440,7 +440,7 @@ Phase 2 checkmarks verify the development-only interface using sample data. Live
 - [ ] Existing CMS authentication integration
 - [ ] Existing user permission integration
 - [ ] Backend-enforced repository permissions
-- [ ] Backend-enforced draft permissions
+- [x] ~~Backend-enforced draft permissions~~
 - [ ] Backend-enforced commit permissions
 - [ ] Unauthorized repository access prevention
 - [ ] Unauthorized application access prevention

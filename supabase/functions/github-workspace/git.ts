@@ -178,6 +178,16 @@ export function createWorkspaceGit(get: Get) {
   }
 
   return {
+    async nativeFolder(repo: Repository, branch: string, path: string[], head: string) {
+      const parent = await readDirectory(repo, branch, path.slice(0, -1), head);
+      const name = path.at(-1)!;
+      const entry = parent.entries.find(item => item.path.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase());
+      if (!entry) return null;
+      if (entry.path !== name || !directory(entry)) throw new WorkspaceError('native_conflict', 409);
+      const entries = await getTree(parent.base, entry.sha);
+      if (entries.some(item => !regularFile(item) || item.mode !== '100644')) throw new WorkspaceError('native_conflict', 409);
+      return entries.map(item => ({ name: item.path, blob: item.sha }));
+    },
     async websiteFile(repo: Repository, branch: string, path: string[], expected: string, read: boolean) {
       const { base, entries } = await readDirectory(repo, branch, path.slice(0, -1), expected);
       const entry = entries.find(item => item.path === path.at(-1) && regularFile(item));

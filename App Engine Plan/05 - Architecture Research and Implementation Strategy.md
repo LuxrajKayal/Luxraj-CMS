@@ -313,6 +313,10 @@ This allows developers to continue writing normal HTML, CSS and JavaScript.
 
 The runtime loads the application, calls its initialization function and retains its cleanup function.
 
+The runtime supports embedded scripts and the optional standalone JavaScript file. A module can export the mount function shown above. Classic application scripts receive the application root and CMS services as local bindings and can also define a mount function. Use the supplied root for DOM queries.
+
+Use ordinary file inputs and download links in the application root. For programmatic file pickers, detached download links or direct Blob output, use `cms.openFile(input)`, `cms.download(anchor)` or `cms.saveFile(blob, filename)`. These use the same two modes in each direction. Use `cms.signal`, `cms.onCleanup` and the managed timer methods to release application resources. Applications can use `cms.setDirty(true)` to request a confirmation while their work is unsaved and `cms.console` or `cms.log` to write to their local execution log.
+
 | Lifecycle operation | Engine responsibility |
 |---|---|
 | Open | Retrieve the installed application |

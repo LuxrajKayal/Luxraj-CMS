@@ -103,8 +103,10 @@ export function createMembers(client: SupabaseClient) {
     const git = await remote.forRepository(repositoryId);
     return { remote, repo, git };
   }
-  async function readFile(userId: string, id: string, kind: 'picture' | 'work'): Promise<MemberOutput> {
-    const row = value(await client.rpc('cms_read_member_file', { owner_id: userId, file_id: id, file_kind: kind })) as MemberOutput | null;
+  async function readFile(userId: string, id: string, kind: 'picture' | 'work', enforceNativeLock = false): Promise<MemberOutput> {
+    const row = value(await (enforceNativeLock
+      ? client.rpc('cms_read_member_work', { actor: userId, file: id })
+      : client.rpc('cms_read_member_file', { owner_id: userId, file_id: id, file_kind: kind }))) as MemberOutput | null;
     if (!row || row.contents === null) throw missing();
     const bytes = decodeBytes(row.contents);
     if (bytes.length !== row.size || await sha256(bytes) !== row.sha256) throw new WorkspaceError('file_integrity', 409);
@@ -158,7 +160,7 @@ export function createMembers(client: SupabaseClient) {
         return { saved: true };
       case 'member_read_draft':
         if (!validId(body.fileId)) throw bad();
-        return { file: await readFile(actor, body.fileId, 'work') };
+        return { file: await readFile(actor, body.fileId, 'work', true) };
       case 'member_delete_draft':
         if (!validId(body.fileId)) throw bad();
         value(await client.rpc('cms_delete_private_work', { actor, file_key: body.fileId }));
@@ -210,7 +212,7 @@ export function createMembers(client: SupabaseClient) {
       case 'member_draft_input': {
         if (!validId(body.fileId)) throw bad();
         await assignment(actor, body.appId);
-        const file = await readFile(actor, body.fileId, 'work');
+        const file = await readFile(actor, body.fileId, 'work', true);
         await requireMember(actor);
         await assignment(actor, body.appId);
         return { file };
