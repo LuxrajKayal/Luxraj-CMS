@@ -9,7 +9,7 @@ import { AppWindow, Box, Braces, FileSearch, Folder, FolderUp, GitBranch, House,
 import { Brand } from '../../shared/ui/Brand';
 import { pendingChangesEvent, workspaceRequest, memberRequest } from '../../features/workspace/api';
 
-const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, ...(import.meta.env.DEV ? [Box] : []), FileSearch, Users, ListChecks, MessageSquare, Settings];
+const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, Box, FileSearch, Users, ListChecks, MessageSquare, Settings];
 
 export function DashboardLayout() {
   const { signOut, message, session } = useAuth();
