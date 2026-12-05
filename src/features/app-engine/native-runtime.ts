@@ -1,4 +1,5 @@
 import { parse } from 'acorn';
+import { nativeContext } from './native-context';
 import { decodeBytes } from '../../../supabase/functions/_shared/file-bytes';
 import type { NativeBundle } from '../../../supabase/functions/_shared/native-app-contracts';
 
@@ -7,6 +8,7 @@ type Ports = {
   capture(file: () => Promise<Blob>, name: string): boolean;
   dirty(value: boolean): void;
   log(message: string): void;
+  storageKey?: string;
 };
 type Cleanup = () => void;
 type Mount = (root: ShadowRoot, cms: object) => void | Cleanup | Promise<void | Cleanup>;
@@ -18,7 +20,6 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
   const root = host.attachShadow({ mode: 'open' });
   const urls = new Set<string>();
   const sourceNames = new Set<string>();
-  const scripts = new Set<HTMLScriptElement>();
   const mounted = new Set<Mount>();
   const cleanup: Cleanup[] = [];
   const makeUrl = (blob: Blob) => {
@@ -84,10 +85,15 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     }
   }, { signal });
   window.addEventListener('error', event => {
-    if (urls.has(event.filename) || sourceNames.has(event.filename) || [...scripts].some(script => script.src === event.filename)) {
+    if (urls.has(event.filename) || sourceNames.has(event.filename)) {
       caught(event.error ?? event.message);
     }
   }, { signal });
+
+  const context = nativeContext(host, root, (ports.storageKey ?? 'default') + ':' + bundle.app.id, signal, {
+    open: input => !input.disabled && ports.open(input), download, log: ports.log,
+  });
+  Object.assign(context.fields, { root, cms, console: logger, setTimeout: cms.setTimeout, setInterval: cms.setInterval });
 
   const assets = new Map(bundle.files.map(file => [file.name, file]));
   const content = (name: string) => new TextDecoder().decode(decodeBytes(assets.get(name)!.contents));
@@ -107,7 +113,7 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     return makeUrl(new Blob([decodeBytes(file.contents)], { type: file.mime }));
   }
   const cssSource = (css: string) => css
-    .replace(/(^|[{},])([ \t\r\n]*)(?:html|body|:root)(?=[ \t\r\n,{>+~.#:[\]])/g, '$1$2:host')
+    .replace(/:root\b/g, 'html')
     .replace(/url\(\s*(["']?)([^)'"]+)\1\s*\)/gi, (whole, _quote, reference: string) => {
       const name = localName(reference);
       return name ? 'url("' + assetUrl(name) + '")' : whole;
@@ -115,28 +121,39 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
   function style(source: string) {
     const element = document.createElement('style');
     element.textContent = cssSource(source);
-    root.append(element);
+    context.head.append(element);
   }
   function externalStyle(url: string) {
     const element = document.createElement('link');
     element.rel = 'stylesheet'; element.href = url;
     element.addEventListener('error', () => ports.log('Could not load stylesheet ' + new URL(url).hostname), { signal });
-    root.append(element);
+    context.head.append(element);
   }
-  function loadScript(url: string, source: HTMLScriptElement) {
-    return new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = url;
-      if (source.type.toLowerCase() === 'module') script.type = 'module';
-      for (const attribute of ['crossorigin', 'integrity', 'referrerpolicy']) {
-        if (source.hasAttribute(attribute)) script.setAttribute(attribute, source.getAttribute(attribute)!);
-      }
-      scripts.add(script);
-      signal.addEventListener('abort', () => resolve(), { once: true });
-      script.addEventListener('load', () => resolve(), { once: true, signal });
-      script.addEventListener('error', () => reject(new Error('Could not load script ' + new URL(url).hostname)), { once: true, signal });
-      document.head.append(script);
+  async function externalSource(url: string, source: HTMLScriptElement) {
+    const response = await fetch(url, { signal, integrity: source.getAttribute('integrity') ?? undefined,
+      credentials: source.crossOrigin === 'use-credentials' ? 'include' : 'omit' });
+    if (!response.ok) throw new Error('Could not load application script ' + new URL(url).hostname);
+    return response.text();
+  }
+  function runClassic(code: string, name?: string) {
+    const ast = parse(code, { sourceType: 'script', ecmaVersion: 'latest' });
+    // Classic-script globals are shared with subsequent scripts and inline handlers, not the CMS window.
+    const bindings = ast.body.flatMap(node => {
+      if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') return node.id ? [{ name: node.id.name, writable: true }] : [];
+      if (node.type === 'VariableDeclaration') return node.declarations.flatMap(item => item.id.type === 'Identifier'
+        ? [{ name: item.id.name, writable: node.kind !== 'const' }] : []);
+      return [];
     });
+    const exports = [...new Map(bindings.map(binding => [binding.name, binding])).values()].map(binding =>
+      '__luxraj_export__(' + JSON.stringify(binding.name) + ',()=>'+ binding.name +
+      (binding.writable ? ',__luxraj_value__=>{'+binding.name+'=__luxraj_value__}' : '') + ');').join('\n');
+    const sourceName = new URL('/native-app/' + encodeURIComponent(bundle.app.id) + '/' +
+      encodeURIComponent(name ?? 'embedded-' + sourceNames.size + '.js'), window.location.href).href;
+    sourceNames.add(sourceName);
+    const run = new Function('__luxraj_scope__', '__luxraj_export__',
+      'with(__luxraj_scope__){return (function(){\n' + code + '\n' + exports +
+      '\nreturn typeof mount === "function" ? mount : undefined;\n}).call(window);}\n//# sourceURL=' + sourceName) as (...args: unknown[]) => Mount | undefined;
+    return run(context.scope, context.expose);
   }
   const modules = new Map<string, string>();
   function moduleUrl(source: string, name?: string): string {
@@ -163,9 +180,9 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     if (name) loaded.add(name);
     if (name && assets.get(name)?.kind !== 'js') throw new Error('Invalid application script dependency.');
     const external = source && externalUrl(source);
-    if (type !== 'module' && external) { await loadScript(external, script); return; }
     if (source && !external && !name) throw new Error('Application script dependency is missing.');
-    const code = name ? content(name) : script.textContent ?? '';
+    const code = external && type !== 'module' ? await externalSource(external, script) : name ? content(name) : script.textContent ?? '';
+    if (signal.aborted) return;
     let module = type === 'module';
     if (!module && name) {
       try { parse(code, { sourceType: 'script', ecmaVersion: 'latest' }); }
@@ -173,19 +190,14 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     }
     let mount: Mount | undefined;
     if (module) {
-      if (external && script.hasAttribute('integrity')) await loadScript(external, script);
+      // ESM is supported through the cooperative mount(root, cms) contract, not through the classic-script facade.
+      const verified = external && script.hasAttribute('integrity') ? await externalSource(external, script) : undefined;
       if (signal.aborted) return;
-      const url = external || moduleUrl(code, name);
+      const url = verified !== undefined ? moduleUrl(verified, name) : external || moduleUrl(code, name);
       const imported = await import(/* @vite-ignore */ url) as Module;
       mount = imported.mount;
     } else {
-      // Classic application scripts use lexical root, CMS services, and managed timers.
-      const sourceName = new URL('/native-app/' + encodeURIComponent(bundle.app.id) + '/' +
-        encodeURIComponent(name ?? 'embedded-' + sourceNames.size + '.js'), window.location.href).href;
-      sourceNames.add(sourceName);
-      const run = new Function('root', 'cms', 'console', 'setTimeout', 'setInterval',
-        code + '\nreturn typeof mount === "function" ? mount : undefined;\n//# sourceURL=' + sourceName) as (...args: unknown[]) => Mount | undefined;
-      mount = run(root, cms, logger, cms.setTimeout, cms.setInterval);
+      mount = runClassic(code, name);
     }
     if (!signal.aborted && mount && !mounted.has(mount)) {
       mounted.add(mount);
@@ -197,7 +209,7 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     if (!entry) throw new Error('The application has no HTML entry file.');
     const parsed = new DOMParser().parseFromString(content(entry.name), 'text/html');
     const defaults = document.createElement('style');
-    defaults.textContent = ':host { display:block; min-height:100%; color:initial; font:initial; }';
+    defaults.textContent = ':host { display:block; min-height:100%; color:initial; font:initial; } html, body { display:block; min-height:100%; margin:0; } head { display:none; }';
     root.append(defaults);
     const scriptNodes = [...parsed.querySelectorAll('script')];
     scriptNodes.forEach(script => script.remove());
@@ -215,17 +227,13 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
     }
     const css = bundle.files.find(file => file.kind === 'css');
     if (css && !styles.has(css.name)) style(content(css.name));
-    for (const attribute of parsed.body.attributes) {
-      if (attribute.name === 'class') host.classList.add(...parsed.body.classList);
-      else if (['id', 'style', 'dir', 'lang'].includes(attribute.name)) host.setAttribute(attribute.name, attribute.value);
-    }
     for (const element of parsed.body.querySelectorAll('[src], [href]')) {
       for (const attribute of ['src', 'href']) {
         const local = localName(element.getAttribute(attribute) ?? '');
         if (local) element.setAttribute(attribute, assetUrl(local));
       }
     }
-    root.append(...parsed.body.childNodes);
+    context.install(parsed);
     const loaded = new Set<string>();
     for (const script of scriptNodes) {
       if (signal.aborted) return;
@@ -238,12 +246,11 @@ export function startNativeApp(host: HTMLElement, bundle: NativeBundle, ports: P
       if (modules.has(js.name)) script.type = 'module';
       await runScript(script, loaded);
     }
-    if (!signal.aborted) ports.log('Application started.');
+    if (!signal.aborted) { context.ready(); ports.log('Application started.'); }
   }
   return { initialize, dispose() {
     lifetime.abort();
     for (const dispose of cleanup.reverse()) try { dispose(); } catch (error) { caught(error); }
-    for (const script of scripts) script.remove();
     for (const url of urls) URL.revokeObjectURL(url);
     host.remove();
     ports.log('Application closed.');

@@ -101,6 +101,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
       host.className = 'app-engine-native-host';
       anchor.current.append(host);
       runtime = startNativeApp(host, bundle, {
+        storageKey: userId,
         open(element) {
           if (current.current.input !== 'repository') return false;
           setPendingInput(element); setInputError(''); return true;

@@ -5,6 +5,7 @@ import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
 import type { NativeApp, NativeRequest } from '../supabase/functions/_shared/native-app-contracts';
 import AppEngine from '../src/features/app-engine/AppEngine';
 import { appendAppLog, appLogs, preferenceKey } from '../src/features/app-engine/native-client';
+import { startNativeApp } from '../src/features/app-engine/native-runtime';
 
 const { request, workspace } = vi.hoisted(() => ({ request: vi.fn(), workspace: vi.fn() }));
 vi.mock('../src/core/auth/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'test-user' } } }) }));
@@ -173,4 +174,39 @@ test('stages an administrator output through the existing draft workflow without
   expect(workspace).toHaveBeenCalledWith(expect.objectContaining({ action: 'file_save', repositoryId: 42,
     branch: 'main', path: ['report.txt'], originalBlob: null, mime: 'text/plain', contents: 'cmVzdWx0' }), expect.any(AbortSignal));
   expect(workspace.mock.calls.some(([body]) => body.action === 'confirm_commit')).toBe(false);
+});
+
+
+test('ordinary monolithic HTML initializes and keeps navigation, theme, and handlers inside the app', async () => {
+  const source = '<!doctype html><html><head><style>body{color:red}</style></head><body>' +
+    '<div id="result"></div><button id="toggle" onclick="switchTheme()">Switch</button>' +
+    '<a id="top-link" href="#top">Top</a><form id="form"><button type="submit">Send</button></form>' +
+    '<script>let count = 0; function switchTheme(){ document.documentElement.classList.toggle("dark");' +
+    'document.getElementById("result").textContent=String(++count); }' +
+    'document.addEventListener("DOMContentLoaded",()=>{ document.getElementById("result").textContent="ready";' +
+    'localStorage.setItem("test", "private"); });</script>' +
+    '<script>window.addEventListener("load",()=>{document.body.dataset.loaded="yes"});</script></body></html>';
+  const host = document.createElement('div'); document.body.append(host);
+  const hash = window.location.hash;
+  const originalClass = document.documentElement.className;
+  const open = vi.fn(() => true), capture = vi.fn(() => true);
+  const runtime = startNativeApp(host, { app: installed, files: [{ ...asset, contents: encodeBytes(new TextEncoder().encode(source)) }] },
+    { open, capture, dirty: vi.fn(), log: vi.fn(), storageKey: 'native-test' });
+  try {
+    await runtime.initialize();
+    const root = host.shadowRoot!;
+    expect(root.getElementById('result')?.textContent).toBe('ready');
+    expect(root.querySelector('body')?.dataset.loaded).toBe('yes');
+    (root.getElementById('toggle') as HTMLButtonElement).click();
+    expect(root.getElementById('result')?.textContent).toBe('1');
+    expect(root.querySelector('html')?.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.className).toBe(originalClass);
+    (root.getElementById('top-link') as HTMLAnchorElement).click();
+    expect(window.location.hash).toBe(hash);
+    expect(localStorage.getItem('test')).toBeNull();
+    const event = new Event('submit', { bubbles: true, cancelable: true, composed: true });
+    root.getElementById('form')!.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  } finally { runtime.dispose(); }
+  expect(host.isConnected).toBe(false);
 });
