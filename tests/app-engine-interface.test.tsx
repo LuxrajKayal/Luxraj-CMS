@@ -1,0 +1,177 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, expect, test, vi } from 'vitest';
+import AppEngine from '../src/features/app-engine/AppEngine';
+
+vi.mock('../src/core/auth/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'preview-user' } } }) }));
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+function renderPreview(entry = '/app-engine', member = false) {
+  render(<MemoryRouter initialEntries={[entry]}>
+    <Routes><Route path={member ? '/member/app-engine/*' : '/app-engine/*'} element={<AppEngine member={member} />} /></Routes>
+  </MemoryRouter>);
+}
+
+test('navigates the three cards and previews installation, editing and deletion', async () => {
+  renderPreview();
+  expect(within(screen.getByRole('navigation', { name: 'App Engine pages' })).getAllByRole('link')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('link', { name: /Run App/ }));
+  expect(screen.getByRole('heading', { name: 'Run Apps' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('link', { name: /Assign Apps to Members/ }));
+  expect(screen.getByRole('heading', { name: 'Assign Apps' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('link', { name: /Create App/ }));
+  expect(screen.getByRole('heading', { name: 'Create App' })).toBeTruthy();
+  const name = screen.getByLabelText('App Name');
+  fireEvent.change(name, { target: { value: 'Article tools' } });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  expect(confirm).toHaveBeenCalledWith('Discard unsaved application changes?');
+  expect(screen.getByRole('heading', { name: 'Create App' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByRole('alert').textContent).toContain('one HTML file');
+  const icon = new File(['image'], 'article.png', { type: 'image/png' });
+  fireEvent.change(screen.getByLabelText('Add Icon'), { target: { files: [icon] } });
+  expect(screen.getByLabelText('Replace icon')).toBeTruthy();
+  const html = new File([], 'article.html');
+  const js = new File([], 'tools.js');
+  const css = new File([], 'tools.css');
+  const files = screen.getByLabelText('Select Files');
+  fireEvent.change(files, { target: { files: [html, new File([], 'another.htm')] } });
+  expect(screen.getByRole('alert').textContent).toContain('one file');
+  fireEvent.change(files, { target: { files: [html, js, css] } });
+  expect(screen.getByText('tools.js')).toBeTruthy();
+  expect(screen.getByText('tools.css')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove tools.css' }));
+  expect(screen.queryByText('tools.css')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Choose installation folder' });
+  expect(dialog.textContent).toContain('LuxrajKayal/Luxraj-CMS · main');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Root' }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Open folder apps' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Select folder' }));
+  expect(await screen.findByRole('heading', { name: 'Article tools' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: 'Modify Article tools' }));
+  expect(screen.getByRole('heading', { name: 'Modify App' })).toBeTruthy();
+  expect(screen.getByDisplayValue('Article tools')).toBeTruthy();
+  expect(screen.getByText('article.html')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: 'For articles.' } });
+  const replacement = new File([], 'updated.html');
+  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [replacement] } });
+  expect(screen.getByText('updated.html')).toBeTruthy();
+  expect(screen.queryByText('article.html')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByText('For articles.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit description for Article tools' }));
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
+  expect(screen.queryByText('For articles.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Article tools' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirm action' })).getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('heading', { name: 'Article tools' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Article tools' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirm action' })).getByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('Application removed from the preview.')).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Article tools' })).toBeNull();
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('link', { name: /Create App/ }));
+  fireEvent.change(screen.getByLabelText('App Name'), { target: { value: 'Research notes' } });
+  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [html] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(within(screen.getByRole('dialog')).getByRole('navigation', { name: 'Folder path' }).textContent).toBe('Rootapps');
+});
+
+test('searches members, edits assignments, selects repository permissions, and restores saved selections', async () => {
+  renderPreview('/app-engine/assign');
+  const search = screen.getByRole('searchbox', { name: 'Search members' });
+  fireEvent.change(search, { target: { value: 'neha' } });
+  expect(screen.queryByRole('button', { name: /Riya Das/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Neha Verma/ }));
+  const content = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Content Writer' });
+  const cleaner = screen.getByRole<HTMLInputElement>('checkbox', { name: 'HTML Cleaner' });
+  fireEvent.click(content);
+  fireEvent.click(cleaner);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove assignment for HTML Cleaner' }));
+  expect(cleaner.checked).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Add files' }));
+  const files = screen.getByRole('dialog', { name: 'Authorize repository files' });
+  fireEvent.click(await within(files).findByRole('button', { name: 'Select file index.html' }));
+  fireEvent.click(within(files).getByRole('button', { name: 'Open' }));
+  expect(screen.getByRole('button', { name: 'Remove repository access to index.html' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+  const folders = screen.getByRole('dialog', { name: 'Authorize repository folder' });
+  fireEvent.click(await within(folders).findByRole('button', { name: 'Open folder assets' }));
+  const selectFolder = within(folders).getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
+  await waitFor(() => expect(selectFolder.disabled).toBe(false));
+  fireEvent.click(selectFolder);
+  expect(screen.getByRole('button', { name: 'Remove repository access to assets' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByRole('status').textContent).toContain('Assignments saved');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
+  expect(content.checked).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(content.checked).toBe(true);
+});
+
+test('opens the assigned app, preserves the sample viewport, and selects authorized repository files or unsubmitted drafts', async () => {
+  renderPreview('/member/app-engine', true);
+  expect(screen.getByRole('heading', { name: 'Assigned Apps' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Run HTML Cleaner' })).toBeNull();
+  fireEvent.click(screen.getByRole('link', { name: 'Run Content Writer' }));
+  const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  fireEvent.change(title, { target: { value: 'In progress' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+  const controls = screen.getByRole('complementary', { name: 'File Controls' });
+  expect(within(controls).getAllByRole('radio')).toHaveLength(4);
+  fireEvent.click(within(controls).getByRole('radio', { name: 'Select from Repository' }));
+  expect(within(controls).getByRole<HTMLInputElement>('radio', { name: 'Save Locally' }).checked).toBe(true);
+  fireEvent.click(within(controls).getByRole('radio', { name: 'Save as Draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse file controls' }));
+  expect(screen.queryByRole('radio', { name: 'Save as Draft' })).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Title' })).toBe(title);
+  expect(title.value).toBe('In progress');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByText('In progress.html')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  const repository = screen.getByRole('dialog', { name: 'Open repository file' });
+  expect(await within(repository).findByRole('button', { name: 'Open folder articles' })).toBeTruthy();
+  expect(within(repository).queryByRole('button', { name: 'Open folder assets' })).toBeNull();
+  fireEvent.click(within(repository).getByRole('button', { name: 'Browse drafts' }));
+  const draftPicker = screen.getByRole('dialog', { name: 'Choose a draft' });
+  expect(within(draftPicker).queryByRole('radio', { name: 'submitted-article.html' })).toBeNull();
+  fireEvent.click(within(draftPicker).getByRole('radio', { name: 'engineering-draft.html' }));
+  fireEvent.click(within(draftPicker).getByRole('button', { name: 'Open' }));
+  expect(title.value).toBe('engineering-draft.html');
+  expect(screen.getByText('Execution Log')).toBeTruthy();
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  expect(screen.getByRole('heading', { name: 'Assigned Apps' })).toBeTruthy();
+});
+
+test('previews admin draft destinations, validates the batch, and makes saved drafts available to another app', async () => {
+  renderPreview('/app-engine/run/content-writer');
+  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  expect(screen.getByRole('alert').textContent).toContain('repository destination');
+  fireEvent.click(screen.getByRole('button', { name: 'Choose destination' }));
+  const picker = screen.getByRole('dialog', { name: 'Choose draft destination' });
+  await within(picker).findByRole('button', { name: 'Open folder articles' });
+  fireEvent.change(within(picker).getByLabelText('File name'), { target: { value: 'power-systems-draft.html' } });
+  fireEvent.click(within(picker).getByRole('button', { name: 'Use destination' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Run Metadata Builder' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Select from Repository' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Browse drafts' }));
+  expect(screen.getByRole('radio', { name: 'The Evolution of Electric Power Systems.html' })).toBeTruthy();
+});

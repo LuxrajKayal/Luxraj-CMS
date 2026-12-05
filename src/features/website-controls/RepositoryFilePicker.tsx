@@ -9,9 +9,13 @@ type Props = {
   scope: FileScope; label: string; htmlOnly?: boolean; multiple?: boolean;
   destination?: string; initialPath?: string; folderOnly?: boolean; imageOnly?: boolean; imageUrl?(path:string):string; hint?: string; errorMessage?: string; disabled?: boolean;
   onPick(paths: string[]): void | Promise<void>; onCancel(): void;
+  loadDirectory?: (path: string, signal: AbortSignal) => Promise<Directory>;
+  repositoryLabel?: string;
+  onPickDraft?: () => void;
+  allowRootFolder?: boolean;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel }: Props) {
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder }: Props) {
   const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
@@ -58,12 +62,14 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
     const ancestors = ['', ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))];
     for (const path of ancestors) {
       if (path !== folder && cacheRef.current[path]) continue;
-      workspaceRequest({ action: 'file_manager_tree', repositoryId, branch, path: path ? path.split('/') : [], includeExecutables: true }, controller.signal)
+      const request = loadDirectory ? loadDirectory(path, controller.signal)
+        : workspaceRequest({ action: 'file_manager_tree', repositoryId, branch, path: path ? path.split('/') : [], includeExecutables: true }, controller.signal);
+      request
         .then(data => { if (!controller.signal.aborted) setCache(current => ({ ...current, [path]: data })); })
         .catch(failure => { if (!controller.signal.aborted && path === folder) setError(workspaceError(failure)); });
     }
     return () => controller.abort();
-  }, [repositoryId, branch, folder, retry]);
+  }, [repositoryId, branch, folder, retry, loadDirectory]);
 
   function navigate(path: string, record = true) {
     if (disabled || !filePath(path ? path.split('/') : [])) return;
@@ -94,7 +100,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       entry.name.toLowerCase().includes(search.toLowerCase()))
     .slice().sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1);
   const target = join(filename);
-  const valid = folderOnly ? !!directory && !!folder : isDestination ? !!filename && filePath([filename]) && filePath(target.split('/')) && !!directory &&
+  const valid = folderOnly ? !!directory && (!!folder || allowRootFolder) : isDestination ? !!filename && filePath([filename]) && filePath(target.split('/')) && !!directory &&
     !directory.entries.some(entry => entry.kind === 'folder' && entry.name === filename) : selected.length > 0;
   function confirm() {
     if (!disabled && valid) void onPick(folderOnly ? [folder] : isDestination ? [target] : selected);
@@ -116,7 +122,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
   }
 
   return createPortal(<dialog className="website-explorer" ref={dialog} aria-label={label}>
-    <header className="website-explorer-header"><FolderOpen size={22} /><div><h2>{label}</h2><small>Repository workspace · {branch}</small></div>
+    <header className="website-explorer-header"><FolderOpen size={22} /><div><h2>{label}</h2><small>{repositoryLabel ?? 'Repository workspace'} · {branch}</small></div>
       <button type="button" className="website-icon-button" disabled={disabled} aria-label="Close file explorer" onClick={onCancel}><X size={20} /></button>
     </header>
     <div className="website-explorer-tools">
@@ -160,7 +166,8 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
     <footer className="website-explorer-footer">
       {folderOnly ? <div className="website-selected"><strong>Selected folder</strong><span>{folder || '/'}</span></div> : isDestination ? <label>File name <input value={filename} onChange={event => setFilename(event.target.value)} disabled={disabled} /></label> :
         <div className="website-selected"><strong>{selected.length} selected</strong>{selected.map(path => <span key={path}>{path}{multiple && <button type="button" disabled={disabled} aria-label={'Remove ' + path} onClick={() => setSelected(current => current.filter(value => value !== path))}><X size={13} /></button>}</span>)}</div>}
-      <div className="website-explorer-actions"><button type="button" disabled={disabled} onClick={onCancel}>Cancel</button>
+      <div className="website-explorer-actions">{onPickDraft && <button type="button" disabled={disabled} onClick={onPickDraft}>Browse drafts</button>}
+        <button type="button" disabled={disabled} onClick={onCancel}>Cancel</button>
         <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open'}</button></div>
     </footer>
   </dialog>, document.body);

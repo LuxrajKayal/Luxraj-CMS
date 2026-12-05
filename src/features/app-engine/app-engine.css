@@ -1,0 +1,142 @@
+.app-engine {
+  --app-panel: var(--panel, #fff);
+  --app-border: var(--border, #d2deec);
+  color: var(--ink, #18334f);
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.app-engine .module-topbar { min-height: 3.1rem; padding-inline: clamp(.75rem, 2vw, 1.5rem); }
+.app-engine .module-topbar h1 { font-size: 1.16rem; white-space: normal; }
+.app-engine-preview { font-size: .75rem; }
+.app-engine-body { padding: clamp(.75rem, 2.5vw, 1.75rem); }
+.app-engine h2, .app-engine h3, .app-engine p { margin: 0; }
+.app-engine h2 { font-size: 1.13rem; }
+.app-engine h3 { font-size: .98rem; margin-bottom: .55rem; }
+.app-engine small { color: #48647e; }
+.app-engine button, .app-engine-button, .app-engine-dialog button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+  min-height: 2.25rem; padding: .35rem .7rem; border: 1px solid var(--app-border, #d2deec);
+  border-radius: .38rem; background: var(--app-panel, #fff); color: inherit; text-decoration: none; font: inherit; cursor: pointer;
+}
+.app-engine button:hover:not(:disabled), .app-engine-button:hover, .app-engine-dialog button:hover:not(:disabled) { background: #edf4fc; }
+.app-engine button:disabled, .app-engine-dialog button:disabled { opacity: .55; cursor: default; }
+.app-engine .app-engine-primary, .app-engine-dialog .app-engine-primary {
+  background: #1659ad; border-color: #1659ad; color: #fff; font-weight: 650;
+}
+.app-engine .app-engine-primary:hover:not(:disabled), .app-engine-dialog .app-engine-primary:hover:not(:disabled) { background: #104e96; }
+.app-engine .app-engine-back { margin-inline-start: auto; }
+.app-engine .app-engine-danger { color: #a51d2d; }
+.app-engine .app-engine-icon-button { padding: .35rem; min-width: 2.2rem; }
+.app-engine .app-engine-text-button { background: transparent; border: 0; padding: 0; color: #104e96; text-decoration: underline; text-align: start; }
+.app-engine input:not([type=file], [type=radio], [type=checkbox]), .app-engine textarea {
+  width: 100%; min-width: 0; padding: .55rem .65rem; font: inherit; color: inherit;
+  border: 1px solid #aebfd2; border-radius: .38rem; background: var(--app-panel);
+}
+.app-engine textarea { resize: vertical; }
+.app-engine input[type=radio], .app-engine input[type=checkbox], .app-engine-dialog input { accent-color: #1659ad; }
+.app-engine :focus-visible, .app-engine-dialog :focus-visible { outline: 2px solid #1659ad; outline-offset: 3px; }
+.app-engine-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.app-engine-status, .app-engine-error { padding: .6rem .75rem; border-radius: .38rem; }
+.app-engine-status { background: #e6f4ef; color: #215b46; }
+.app-engine-error { background: #fff0f1; color: #a51d2d; }
+
+.app-engine-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.65rem, 1.6vw, 1.2rem); }
+.app-engine-card {
+  display: flex; align-items: center; gap: clamp(.6rem, 1.4vw, 1rem); min-height: 6.1rem; padding: clamp(.75rem, 1.7vw, 1.3rem);
+  border: 1px solid #a9c6e7; border-radius: .65rem; background: #eaf3fe; text-decoration: none;
+}
+.app-engine-card--create { border-color: #a9d3b8; background: #edf8f0; }
+.app-engine-card--assign { border-color: #cabbeb; background: #f3eefa; }
+.app-engine-card:hover { box-shadow: 0 0 0 1px currentColor; }
+.app-engine-card strong, .app-engine-card small { display: block; }
+.app-engine-card strong { color: #18334f; line-height: 1.25; font-size: clamp(.95rem, 1.35vw, 1.18rem); }
+.app-engine-card small { margin-top: .35rem; }
+.app-engine-card-icon, .app-engine-icon {
+  display: inline-grid; place-items: center; flex: none; width: 3.05rem; height: 3.05rem; border-radius: .65rem;
+  color: #1659ad; background: #d9e8fa; overflow: hidden;
+}
+.app-engine-card-icon { color: white; background: #1659ad; }
+.app-engine-card--create .app-engine-card-icon { background: #247a4c; }
+.app-engine-card--assign .app-engine-card-icon { background: #6c4cb1; }
+.app-engine-icon img { width: 100%; height: 100%; object-fit: contain; }
+
+.app-engine-editor { display: grid; grid-template-columns: minmax(0, 46rem) 8rem; justify-content: space-between; gap: 1.35rem; }
+.app-engine-fields, .app-engine-description { display: grid; gap: .75rem; }
+.app-engine-fields > label:not(.app-engine-upload), .app-engine-description label { display: grid; gap: .3rem; font-weight: 600; }
+.app-engine-fields label small { font-weight: normal; }
+.app-engine-editor-actions { display: grid; gap: .55rem; align-content: start; }
+.app-engine-upload { position: relative; cursor: pointer; justify-self: start; }
+.app-engine-upload input { cursor: pointer; position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+.app-engine-upload:focus-within { outline: 2px solid #1659ad; outline-offset: 3px; }
+.app-engine-fields .app-engine-icon-upload {
+  width: 8rem; aspect-ratio: 1; border: 1px dashed #8ba5c5; border-radius: 50%; background: #eaf2fd;
+  display: grid; place-content: center; justify-items: center; gap: .4rem; justify-self: center; color: #274e7a;
+}
+.app-engine-file-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--app-border); border-radius: .45rem; background: var(--app-panel); }
+.app-engine-file-list li { display: flex; align-items: center; gap: .65rem; padding: .42rem .55rem; overflow-wrap: anywhere; }
+.app-engine-file-list li + li { border-top: 1px solid var(--app-border); }
+.app-engine-file-list li > :last-child { margin-inline-start: auto; }
+.app-engine-file-type { width: 2.7rem; flex: none; font-size: .75rem; font-weight: 700; border-radius: .25rem; padding: .3rem; text-align: center; }
+.app-engine-file-type.is-html { background: #fde6dc; color: #9b3215; }
+.app-engine-file-type.is-css { background: #dceafb; color: #174f96; }
+.app-engine-file-type.is-js { background: #f9efc7; color: #684d07; }
+
+.app-engine-list { display: grid; gap: .7rem; }
+.app-engine-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: .8rem; padding: .85rem; border: 1px solid var(--app-border); border-radius: .6rem; background: var(--app-panel);
+}
+.app-engine-row-details { min-width: 0; overflow-wrap: anywhere; }
+.app-engine-row-description { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .75rem; }
+.app-engine-description { margin-top: .4rem; }
+.app-engine-assignment { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr); gap: 1rem; }
+.app-engine-panel { display: grid; align-content: start; gap: .8rem; padding: .85rem; background: var(--app-panel); border: 1px solid var(--app-border); border-radius: .6rem; min-width: 0; }
+.app-engine-member-list { display: grid; gap: .35rem; }
+.app-engine-member-list button, .app-engine-member { justify-content: start; text-align: start; padding: .5rem; }
+.app-engine-member, .app-engine-member-list button[aria-pressed=true] { display: flex; align-items: center; gap: .55rem; border-radius: .4rem; background: #e6f0fd; }
+.app-engine-member strong, .app-engine-member small, .app-engine-member-list strong, .app-engine-member-list small { display: block; }
+.app-engine-checks, .app-engine-file-controls fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.app-engine-checks legend, .app-engine-file-controls legend { font-weight: 650; margin-bottom: .4rem; }
+.app-engine-checks label, .app-engine-draft-list label { display: block; padding: .45rem; border-bottom: 1px solid var(--app-border, #d2deec); cursor: pointer; }
+.app-engine-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.app-engine-chips button { background: #edf4fc; }
+.app-engine-assignment-footer { justify-content: end; }
+.app-engine-panel section > .app-engine-file-list { margin-top: .5rem; }
+
+.app-engine-execution { flex: 1; min-width: 0; min-height: 100dvh; display: flex; flex-direction: column; }
+.app-engine-run-area { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; gap: .55rem; padding: .55rem; position: relative; }
+.app-engine-run-area.is-expanded { grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem); }
+.app-engine-viewport { display: flex; flex-direction: column; gap: .55rem; min-width: 0; }
+.app-engine-example { flex: 1; display: flex; flex-direction: column; border: 1px solid var(--app-border); border-radius: .55rem; background: var(--app-panel); overflow: hidden; }
+.app-engine-example header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem; padding: .8rem; background: #eaf2fd; }
+.app-engine-example-fields { flex: 1; display: flex; flex-direction: column; gap: .6rem; padding: .8rem; }
+.app-engine-example-fields label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; }
+.app-engine-example-content { flex: 1; }
+.app-engine-example-content textarea { flex: 1; min-height: 14rem; line-height: 1.55; }
+.app-engine-file-controls { grid-column: 2; grid-row: 1; border: 1px solid var(--app-border); border-radius: .55rem; background: var(--app-panel); }
+.app-engine-file-heading { display: flex; align-items: center; gap: .4rem; padding: .18rem; }
+.app-engine-file-controls fieldset { margin: .6rem .45rem; }
+.app-engine-file-controls legend { background: #eaf2fd; padding: .3rem; width: 100%; }
+.app-engine-file-controls label { display: flex; align-items: center; gap: .3rem; padding: .35rem .15rem; cursor: pointer; font-size: .9rem; }
+.app-engine-file-controls label:has(:checked) { background: #edf4fc; }
+.app-engine-output { justify-items: start; }
+.app-engine-output .app-engine-file-list { width: 100%; }
+.app-engine-log { border-block: 1px solid var(--app-border); background: var(--app-panel); padding: .55rem .85rem; }
+.app-engine-log summary { cursor: pointer; font-weight: 650; }
+.app-engine-log ol { max-height: 8rem; overflow: auto; margin: .5rem 0 0; padding-inline-start: 1.45rem; }
+.app-engine-dialog { width: min(32rem, 94vw); }
+.app-engine-draft-list { margin-bottom: .85rem; }
+
+@media (max-width: 68rem) {
+  .app-engine-card { align-items: start; flex-direction: column; }
+}
+@media (max-width: 48rem) {
+  .app-engine-cards, .app-engine-assignment, .app-engine-editor { grid-template-columns: minmax(0, 1fr); }
+  .app-engine-card { flex-direction: row; align-items: center; min-height: auto; }
+  .app-engine-editor-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .app-engine-row > .app-engine-actions { grid-column: 2; }
+  .app-engine-run-area.is-expanded { grid-template-columns: minmax(0, 1fr) 2.75rem; }
+  .app-engine-run-area.is-expanded .app-engine-file-controls { position: absolute; inset: .55rem .55rem .55rem auto; width: min(15rem, 100%); z-index: 1; box-shadow: 0 4px 14px #18334f33; }
+}

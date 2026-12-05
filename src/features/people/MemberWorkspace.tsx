@@ -100,6 +100,7 @@ export function MemberLayout() {
         <NavLink to="/member/dashboard" title="Dashboard"><LayoutDashboard size={18}/>{!collapsed&&<span>Dashboard</span>}</NavLink>
         <NavLink to="/member/tasks" title="My Tasks" aria-label="My Tasks"><ListChecks size={18}/>{!collapsed&&<span>My Tasks</span>}</NavLink>
         {home.apps.length ? <NavLink to="/member/workstation" title="Workstation"><AppWindow size={18}/>{!collapsed&&<span>Workstation</span>}</NavLink> : <span aria-disabled="true" title="No assigned applications"><AppWindow size={18}/>{!collapsed&&'Workstation'}</span>}
+        {import.meta.env.DEV && <NavLink to="/member/app-engine" title="App Engine" aria-label="App Engine"><AppWindow size={18}/>{!collapsed&&<span>App Engine</span>}</NavLink>}
         <NavLink to="/member/drafts" title="My Drafts"><FolderOpen size={18}/>{!collapsed&&<span>My Drafts</span>}</NavLink>
         <NavLink to="/member/chat" title="Chat" aria-label="Chat"><MessageSquare size={18}/>{!collapsed&&<span>Chat</span>}{chat.unread>0&&<small className="member-chat-count" aria-label={chat.unread+' unread messages'}>{chat.unread>99?'99+':chat.unread}</small>}</NavLink>
         <NavLink to="/member/profile" title="Profile"><UserRound size={18}/>{!collapsed&&<span>Profile</span>}</NavLink>
