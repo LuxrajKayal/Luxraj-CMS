@@ -1,177 +1,176 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
+import type { NativeApp, NativeRequest } from '../supabase/functions/_shared/native-app-contracts';
 import AppEngine from '../src/features/app-engine/AppEngine';
+import { appendAppLog, appLogs, preferenceKey } from '../src/features/app-engine/native-client';
 
-vi.mock('../src/core/auth/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'preview-user' } } }) }));
+const { request, workspace } = vi.hoisted(() => ({ request: vi.fn(), workspace: vi.fn() }));
+vi.mock('../src/core/auth/AuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'test-user' } } }) }));
+vi.mock('../src/features/workspace/api', async original => ({
+  ...await original<typeof import('../src/features/workspace/api')>(),
+  invokeWorkspace: request,
+  workspaceRequest: workspace,
+}));
+vi.mock('../src/features/workspace/EditBuffers', () => ({ useEditBuffers: () => ({ buffers: {} }) }));
 
+const html = '<textarea aria-label="Application notes"></textarea><input type="file"><button id="save">Generate</button>' +
+  '<script>root.querySelector("#save").onclick = () => cms.saveFile(new Blob(["result"], {type:"text/plain"}), "report.txt");' +
+  'cms.onCleanup(() => cms.log("Fixture disposed."));</script>';
+const asset = { name: 'entry.html', kind: 'html' as const, mime: 'text/html', blob: 'b'.repeat(40) };
+const installed: NativeApp = { id: 'writer', name: 'Writer', revision: 'a'.repeat(40), folder: 'native/Writer',
+  description: 'Write a document.', assets: [asset] };
+let apps: NativeApp[];
+const repo = { id: 42, name: 'LuxrajKayal/Luxraj-CMS', defaultBranch: 'main', private: false };
+
+beforeEach(() => {
+  apps = [installed];
+  request.mockImplementation(async (body: NativeRequest) => {
+    switch (body.action) {
+      case 'native_list': return { apps, pending: false };
+      case 'native_open': return { app: installed, files: [{ ...asset, contents: encodeBytes(new TextEncoder().encode(html)) }] };
+      case 'native_repositories': return { repositories: body.member ? [] : [repo], installation: repo, selection: null };
+      case 'native_branches': return { branches: ['main'] };
+      case 'native_tree': return { commit: installed.revision, entries: body.path ? [] : [{ name: 'native', kind: 'folder' }] };
+      case 'native_publish': {
+        const app = { ...installed, id: body.id, name: body.name, description: body.description };
+        apps = [...apps, app]; return { app };
+      }
+      case 'native_description': {
+        const app = { ...installed, description: body.description };
+        apps = apps.map(item => item.id === body.id ? { ...item, description: body.description } : item);
+        return { app: { ...app, id: body.id, name: apps.find(item => item.id === body.id)!.name } };
+      }
+      case 'native_delete': apps = apps.filter(app => app.id !== body.id); return { deleted: true };
+      case 'native_members': return { members: [{ id: 'member', name: 'Example Member', role: 'author', avatar: null }] };
+      case 'native_assignment': return { appIds: [], access: [] };
+      case 'native_assign': return body.assignment;
+      case 'native_drafts': return { drafts: [{ id: 'draft', name: 'existing.txt', kind: 'member' }] };
+      case 'native_member_save': return { id: body.file.id };
+      default: throw new Error(body.action);
+    }
+  });
+});
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.resetAllMocks();
   vi.restoreAllMocks();
 });
-
-function renderPreview(entry = '/app-engine', member = false) {
-  render(<MemoryRouter initialEntries={[entry]}>
-    <Routes><Route path={member ? '/member/app-engine/*' : '/app-engine/*'} element={<AppEngine member={member} />} /></Routes>
-  </MemoryRouter>);
+function open(path = '/app-engine', member = false) {
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route path={member ? '/member/app-engine/*' : '/app-engine/*'} element={<AppEngine member={member} />} />
+  </Routes></MemoryRouter>);
 }
 
-test('navigates the three cards and previews installation, editing and deletion', async () => {
-  renderPreview();
-  expect(within(screen.getByRole('navigation', { name: 'App Engine pages' })).getAllByRole('link')).toHaveLength(3);
-  fireEvent.click(screen.getByRole('link', { name: /Run App/ }));
-  expect(screen.getByRole('heading', { name: 'Run Apps' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
-  fireEvent.click(screen.getByRole('link', { name: /Assign Apps to Members/ }));
-  expect(screen.getByRole('heading', { name: 'Assign Apps' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
+test('requires one HTML file and publishes only after confirmation in the existing explorer', async () => {
+  open();
   fireEvent.click(screen.getByRole('link', { name: /Create App/ }));
-  expect(screen.getByRole('heading', { name: 'Create App' })).toBeTruthy();
-  const name = screen.getByLabelText('App Name');
-  fireEvent.change(name, { target: { value: 'Article tools' } });
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
-  expect(confirm).toHaveBeenCalledWith('Discard unsaved application changes?');
-  expect(screen.getByRole('heading', { name: 'Create App' })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('App Name'), { target: { value: 'Article tools' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(screen.getByRole('alert').textContent).toContain('one HTML file');
-  const icon = new File(['image'], 'article.png', { type: 'image/png' });
-  fireEvent.change(screen.getByLabelText('Add Icon'), { target: { files: [icon] } });
-  expect(screen.getByLabelText('Replace icon')).toBeTruthy();
-  const html = new File([], 'article.html');
-  const js = new File([], 'tools.js');
-  const css = new File([], 'tools.css');
-  const files = screen.getByLabelText('Select Files');
-  fireEvent.change(files, { target: { files: [html, new File([], 'another.htm')] } });
+  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [new File([], 'first.html'), new File([], 'second.html')] } });
   expect(screen.getByRole('alert').textContent).toContain('one file');
-  fireEvent.change(files, { target: { files: [html, js, css] } });
-  expect(screen.getByText('tools.js')).toBeTruthy();
-  expect(screen.getByText('tools.css')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [
+    new File(['<p>Article</p>'], 'Article.HTML'), new File(['p{}'], 'tools.css')] } });
   fireEvent.click(screen.getByRole('button', { name: 'Remove tools.css' }));
-  expect(screen.queryByText('tools.css')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Choose installation folder' });
-  expect(dialog.textContent).toContain('LuxrajKayal/Luxraj-CMS · main');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Root' }));
-  fireEvent.click(await within(dialog).findByRole('button', { name: 'Open folder apps' }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Select folder' }));
+  const picker = await screen.findByRole('dialog', { name: 'Choose installation folder' });
+  expect(picker.textContent).toContain('LuxrajKayal/Luxraj-CMS · main');
+  expect(request.mock.calls.some(([call]) => call.action === 'native_publish')).toBe(false);
+  fireEvent.click(await within(picker).findByRole('button', { name: 'Open folder native' }));
+  const confirm = within(picker).getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
   expect(await screen.findByRole('heading', { name: 'Article tools' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('link', { name: 'Modify Article tools' }));
-  expect(screen.getByRole('heading', { name: 'Modify App' })).toBeTruthy();
-  expect(screen.getByDisplayValue('Article tools')).toBeTruthy();
-  expect(screen.getByText('article.html')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: 'For articles.' } });
-  const replacement = new File([], 'updated.html');
-  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [replacement] } });
-  expect(screen.getByText('updated.html')).toBeTruthy();
-  expect(screen.queryByText('article.html')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(screen.getByText('For articles.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Edit description for Article tools' }));
-  fireEvent.change(screen.getByLabelText('Description'), { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
-  expect(screen.queryByText('For articles.')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Delete Article tools' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirm action' })).getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('heading', { name: 'Article tools' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Delete Article tools' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirm action' })).getByRole('button', { name: 'Confirm' }));
-  expect(await screen.findByText('Application removed from the preview.')).toBeTruthy();
-  expect(screen.queryByRole('heading', { name: 'Article tools' })).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
-  fireEvent.click(screen.getByRole('link', { name: /Create App/ }));
-  fireEvent.change(screen.getByLabelText('App Name'), { target: { value: 'Research notes' } });
-  fireEvent.change(screen.getByLabelText('Select Files'), { target: { files: [html] } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(within(screen.getByRole('dialog')).getByRole('navigation', { name: 'Folder path' }).textContent).toBe('Rootapps');
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'native_publish', parent: 'native', description: '',
+    files: [expect.objectContaining({ name: 'Article.HTML' })],
+  }), undefined);
+  expect(JSON.parse(localStorage.getItem(preferenceKey('test-user', 'installation'))!)).toBe('native');
 });
 
-test('searches members, edits assignments, selects repository permissions, and restores saved selections', async () => {
-  renderPreview('/app-engine/assign');
-  const search = screen.getByRole('searchbox', { name: 'Search members' });
-  fireEvent.change(search, { target: { value: 'neha' } });
-  expect(screen.queryByRole('button', { name: /Riya Das/ })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Neha Verma/ }));
-  const content = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Content Writer' });
-  const cleaner = screen.getByRole<HTMLInputElement>('checkbox', { name: 'HTML Cleaner' });
-  fireEvent.click(content);
-  fireEvent.click(cleaner);
-  fireEvent.click(screen.getByRole('button', { name: 'Remove assignment for HTML Cleaner' }));
-  expect(cleaner.checked).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Add files' }));
-  const files = screen.getByRole('dialog', { name: 'Authorize repository files' });
-  fireEvent.click(await within(files).findByRole('button', { name: 'Select file index.html' }));
-  fireEvent.click(within(files).getByRole('button', { name: 'Open' }));
-  expect(screen.getByRole('button', { name: 'Remove repository access to index.html' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
-  const folders = screen.getByRole('dialog', { name: 'Authorize repository folder' });
-  fireEvent.click(await within(folders).findByRole('button', { name: 'Open folder assets' }));
-  const selectFolder = within(folders).getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
-  await waitFor(() => expect(selectFolder.disabled).toBe(false));
-  fireEvent.click(selectFolder);
-  expect(screen.getByRole('button', { name: 'Remove repository access to assets' })).toBeTruthy();
+test('persists assignment changes for a selected existing member', async () => {
+  open('/app-engine/assign');
+  expect(await screen.findByRole('button', { name: /Example Member/ })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Writer' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(screen.getByRole('status').textContent).toContain('Assignments saved');
-  fireEvent.click(screen.getByRole('button', { name: 'Remove All' }));
-  expect(content.checked).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(content.checked).toBe(true);
+  expect(await screen.findByText('Assignments saved.')).toBeTruthy();
+  expect(request).toHaveBeenCalledWith({ action: 'native_assign', userId: 'member', assignment: { appIds: ['writer'], access: [] } }, undefined);
 });
 
-test('opens the assigned app, preserves the sample viewport, and selects authorized repository files or unsubmitted drafts', async () => {
-  renderPreview('/member/app-engine', true);
-  expect(screen.getByRole('heading', { name: 'Assigned Apps' })).toBeTruthy();
-  expect(screen.queryByRole('link', { name: 'Run HTML Cleaner' })).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'Run Content Writer' }));
-  const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
-  fireEvent.change(title, { target: { value: 'In progress' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
-  const controls = screen.getByRole('complementary', { name: 'File Controls' });
-  expect(within(controls).getAllByRole('radio')).toHaveLength(4);
-  fireEvent.click(within(controls).getByRole('radio', { name: 'Select from Repository' }));
-  expect(within(controls).getByRole<HTMLInputElement>('radio', { name: 'Save Locally' }).checked).toBe(true);
-  fireEvent.click(within(controls).getByRole('radio', { name: 'Save as Draft' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Collapse file controls' }));
-  expect(screen.queryByRole('radio', { name: 'Save as Draft' })).toBeNull();
-  expect(screen.getByRole('textbox', { name: 'Title' })).toBe(title);
-  expect(title.value).toBe('In progress');
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect(screen.getByText('In progress.html')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-  const repository = screen.getByRole('dialog', { name: 'Open repository file' });
-  expect(await within(repository).findByRole('button', { name: 'Open folder articles' })).toBeTruthy();
-  expect(within(repository).queryByRole('button', { name: 'Open folder assets' })).toBeNull();
-  fireEvent.click(within(repository).getByRole('button', { name: 'Browse drafts' }));
-  const draftPicker = screen.getByRole('dialog', { name: 'Choose a draft' });
-  expect(within(draftPicker).queryByRole('radio', { name: 'submitted-article.html' })).toBeNull();
-  fireEvent.click(within(draftPicker).getByRole('radio', { name: 'engineering-draft.html' }));
-  fireEvent.click(within(draftPicker).getByRole('button', { name: 'Open' }));
-  expect(title.value).toBe('engineering-draft.html');
-  expect(screen.getByText('Execution Log')).toBeTruthy();
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
-  expect(screen.getByRole('heading', { name: 'Assigned Apps' })).toBeTruthy();
-});
-
-test('previews admin draft destinations, validates the batch, and makes saved drafts available to another app', async () => {
-  renderPreview('/app-engine/run/content-writer');
-  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
-  expect(screen.getByRole('alert').textContent).toContain('repository destination');
-  fireEvent.click(screen.getByRole('button', { name: 'Choose destination' }));
-  const picker = screen.getByRole('dialog', { name: 'Choose draft destination' });
-  await within(picker).findByRole('button', { name: 'Open folder articles' });
-  fireEvent.change(within(picker).getByLabelText('File name'), { target: { value: 'power-systems-draft.html' } });
-  fireEvent.click(within(picker).getByRole('button', { name: 'Use destination' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
-  fireEvent.click(screen.getByRole('link', { name: 'Back' }));
-  fireEvent.click(screen.getByRole('link', { name: 'Run Metadata Builder' }));
+test('mounts native HTML once across mode changes, saves member output, and disposes on detected revocation', async () => {
+  open('/member/app-engine', true);
+  fireEvent.click(await screen.findByRole('link', { name: 'Run Writer' }));
+  const root = () => document.querySelector('.app-engine-native > div')?.shadowRoot;
+  await waitFor(() => expect(root()?.querySelector('textarea')).toBeTruthy());
+  const textarea = root()!.querySelector('textarea')!;
+  textarea.value = 'Keep this';
   fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Select from Repository' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Browse drafts' }));
-  expect(screen.getByRole('radio', { name: 'The Evolution of Electric Power Systems.html' })).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Save Locally' }).checked).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse file controls' }));
+  expect(root()!.querySelector('textarea')).toBe(textarea);
+  expect(textarea.value).toBe('Keep this');
+  fireEvent.click(root()!.querySelector('button')!);
+  expect(await screen.findByText('report.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  expect(await screen.findByText('1 draft saved.')).toBeTruthy();
+  expect(request.mock.calls.some(([call]) => call.action === 'native_member_save' && call.file.mime === 'text/plain')).toBe(true);
+  fireEvent.click(root()!.querySelector('input')!);
+  const picker = await screen.findByRole('dialog', { name: 'Open repository file' });
+  fireEvent.click(within(picker).getByRole('button', { name: 'Browse drafts' }));
+  expect(await screen.findByRole('radio', { name: 'existing.txt' })).toBeTruthy();
+  apps = [];
+  fireEvent.focus(window);
+  expect(await screen.findByText('No native applications are assigned.')).toBeTruthy();
+  expect(root()).toBeUndefined();
+  expect(appLogs('test-user', 'writer').some(entry => entry.message === 'Fixture disposed.')).toBe(true);
+  expect(JSON.parse(localStorage.getItem(preferenceKey('test-user', 'writer'))!)).toMatchObject({ input: 'repository', output: 'draft' });
+});
+
+test('execution logs stay separated by app and user', () => {
+  appendAppLog('alice', 'app-one', 'First');
+  appendAppLog('bob', 'app-one', 'Second');
+  appendAppLog('alice', 'app-two', 'Third');
+  expect(appLogs('alice', 'app-one').map(entry => entry.message)).toEqual(['First']);
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('execution logs respect the local byte cap and evict the oldest entry first', () => {
+  const log = 'luxraj:app-engine:log';
+  localStorage.setItem(log, JSON.stringify([
+    { user: 'alice', app: 'app-one', time: 1, message: 'old'.repeat(1000) },
+    { user: 'alice', app: 'app-one', time: 2, message: 'x'.repeat(2_496_000) },
+  ]));
+  appendAppLog('alice', 'app-one', 'new'.repeat(600));
+  expect(localStorage.getItem(log)!.length * 2).toBeLessThanOrEqual(5_000_000);
+  expect(appLogs('alice', 'app-one').map(entry => entry.time)).toEqual([2, expect.any(Number)]);
+});
+
+test('stages an administrator output through the existing draft workflow without publishing it', async () => {
+  workspace.mockImplementation(async ({ action }: { action: string }) => {
+    if (action === 'load') return { selection: { repositoryId: repo.id, branch: 'main' } };
+    if (action === 'file_manager_tree') return { commit: installed.revision, entries: [] };
+    if (action === 'file_inspect') return { original: null, commit: installed.revision };
+    if (action === 'file_save') return { draft: { path: 'report.txt' } };
+    throw new Error(action);
+  });
+  open('/app-engine/run/writer');
+  const host = () => document.querySelector('.app-engine-native > div')?.shadowRoot;
+  await waitFor(() => expect(host()?.querySelector('button')).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
+  fireEvent.click(host()!.querySelector('button')!);
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose destination' }));
+  const confirm = await screen.findByRole<HTMLButtonElement>('button', { name: 'Use destination' });
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  expect(await screen.findByText('1 draft saved.')).toBeTruthy();
+  expect(workspace).toHaveBeenCalledWith(expect.objectContaining({ action: 'file_save', repositoryId: 42,
+    branch: 'main', path: ['report.txt'], originalBlob: null, mime: 'text/plain', contents: 'cmVzdWx0' }), expect.any(AbortSignal));
+  expect(workspace.mock.calls.some(([body]) => body.action === 'confirm_commit')).toBe(false);
 });

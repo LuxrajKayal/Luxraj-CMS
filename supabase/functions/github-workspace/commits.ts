@@ -71,7 +71,8 @@ export async function checkedDrafts({ changes, fileDrafts, scope, repository, gi
   return drafts;
 }
 
-export async function writeCommit(write: Write, review: CommitReview, additions: { path: string; contents: string }[]) {
+export async function writeCommit(write: Write, review: CommitReview, additions: { path: string; contents: string }[],
+  deletions: { path: string }[] = []) {
   let data;
   let response;
   try {
@@ -79,7 +80,7 @@ export async function writeCommit(write: Write, review: CommitReview, additions:
     response = await write({ input: {
       branch: { repositoryNameWithOwner: review.repository, branchName: review.branch },
       expectedHeadOid: review.head, message: { headline, body: review.message.slice(headline.length + 2) },
-      fileChanges: { additions },
+      fileChanges: { additions, ...(deletions.length ? { deletions } : {}) },
     } });
     data = await response.json().catch(() => null);
   } catch (error) {

@@ -51,7 +51,7 @@ export async function memberRequest<T extends MemberRequest>(body: T, signal?: A
   return invokeWorkspace<MemberCalls[T['action']][1]>(body, signal);
 }
 
-async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberRequest, signal?: AbortSignal) {
+export async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberRequest | import('../../../supabase/functions/_shared/native-app-contracts').NativeRequest, signal?: AbortSignal) {
   if (!supabase) throw new Error('unavailable');
   const { data, error } = await supabase.functions.invoke<Response>('github-workspace', { body, signal });
   if (error instanceof FunctionsHttpError) {
@@ -79,6 +79,11 @@ async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberRequest,
 }
 
 const errors = {
+  native_pending: 'A publishing operation is awaiting reconciliation. Retry the same operation or reopen Run Apps to check its status.',
+  native_conflict: 'The app folder or application record changed. Reopen the app and review the current files before retrying.',
+  native_installation: 'The CMS GitHub App must have access to LuxrajKayal/Luxraj-CMS.',
+  native_package: 'Use one HTML file, up to one CSS file and one JavaScript file, and a distinct image icon. Check file names, encoding and size.',
+  native_draft_locked: 'This draft has been submitted or is no longer available.',
   member_forbidden: 'This account has no active CMS workspace.',
   member_invalid: 'Check the required account, application or task fields.',
   member_unavailable: 'This account or file is no longer available.',

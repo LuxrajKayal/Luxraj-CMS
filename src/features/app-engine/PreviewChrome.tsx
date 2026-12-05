@@ -5,12 +5,11 @@ import { ModuleTopbar } from '../../shared/ui/ModuleChrome';
 
 export function AppTopbar({ title, back }: { title: string; back?: string }) {
   return <ModuleTopbar title={title}>
-    <small className="app-engine-preview">Interface preview · Sample data</small>
     {back && <Link className="app-engine-button app-engine-back" to={back}><ArrowLeft size={16} /> Back</Link>}
   </ModuleTopbar>;
 }
 
-export function useUnsavedPreview(unsaved: boolean, message: string) {
+export function useUnsavedApp(unsaved: boolean, message: string) {
   useEffect(() => {
     if (!unsaved) return;
     function beforeUnload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ''; }

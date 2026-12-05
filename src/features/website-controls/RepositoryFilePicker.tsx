@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronRight, File, FileCode, Folder, FolderOpen, Grid2X2, List, X } from 'lucide-react';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
@@ -13,14 +13,17 @@ type Props = {
   repositoryLabel?: string;
   onPickDraft?: () => void;
   allowRootFolder?: boolean;
+  initialSelection?: string[];
+  acceptsFile?: (name: string) => boolean;
+  scopeControls?: ReactNode;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder }: Props) {
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls }: Props) {
   const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['', ...initialFolder.split('/').filter(Boolean).map((_, i) => initialFolder.split('/').slice(0, i + 1).join('/'))]));
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(initialSelection ?? []);
   const [filename, setFilename] = useState(destination?.split('/').at(-1) ?? '');
   const [search, setSearch] = useState('');
   const [view, setView] = useState<'list' | 'grid'>(imageOnly || folderOnly ? 'grid' : 'list');
@@ -96,7 +99,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
   }
   const join = (name: string) => folder ? folder + '/' + name : name;
   const visible = (directory?.entries ?? [])
-    .filter(entry => (entry.kind === 'folder' || (entry.kind === 'file' && !folderOnly && (!htmlOnly || /\.html$/i.test(entry.name)) && (!imageOnly || /\.(webp|png|jpe?g|gif|avif)$/i.test(entry.name)))) &&
+    .filter(entry => (entry.kind === 'folder' || (entry.kind === 'file' && !folderOnly && (!acceptsFile || acceptsFile(entry.name)) && (!htmlOnly || /\.html$/i.test(entry.name)) && (!imageOnly || /\.(webp|png|jpe?g|gif|avif)$/i.test(entry.name)))) &&
       entry.name.toLowerCase().includes(search.toLowerCase()))
     .slice().sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1);
   const target = join(filename);
@@ -125,6 +128,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
     <header className="website-explorer-header"><FolderOpen size={22} /><div><h2>{label}</h2><small>{repositoryLabel ?? 'Repository workspace'} · {branch}</small></div>
       <button type="button" className="website-icon-button" disabled={disabled} aria-label="Close file explorer" onClick={onCancel}><X size={20} /></button>
     </header>
+    {scopeControls}
     <div className="website-explorer-tools">
       <button type="button" disabled={!back.length||disabled} aria-label="Back" onClick={()=>{setForward(h=>[...h,folder]);navigate(back.at(-1)!,false);setBack(h=>h.slice(0,-1));}}><ArrowLeft size={17}/></button>
       <button type="button" disabled={!forward.length||disabled} aria-label="Forward" onClick={()=>{setBack(h=>[...h,folder]);navigate(forward.at(-1)!,false);setForward(h=>h.slice(0,-1));}}><ArrowRight size={17}/></button>

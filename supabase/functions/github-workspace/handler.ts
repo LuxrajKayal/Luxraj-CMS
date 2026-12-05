@@ -10,8 +10,9 @@ import { scanInjectorHtml, type createInjectorStore } from './injector.ts';
 import { websiteControls, runMaintenance, type createWebsiteStore, type createMaintenanceStore } from './website-controls.ts';
 import type { MemberRequest } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
+import type { createNativeApps } from './native-apps.ts';
 
-interface Dependencies {
+export interface Dependencies {
   origin: string;
   authenticate(token: string): Promise<string | null>;
   isAdmin(userId: string): Promise<boolean>;
@@ -29,6 +30,7 @@ interface Dependencies {
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
   members?: ReturnType<typeof createMembers>;
+  nativeApps?: ReturnType<typeof createNativeApps>;
   maintenance?: ReturnType<typeof createMaintenanceStore>;
   commitLimit?: { get(): Promise<number>; set(value: number): Promise<number> };
   storage?: { usage(): Promise<StorageUsage>; set(databaseLimitMb: number, fileLimitMb: number): Promise<StorageUsage> };
@@ -70,6 +72,10 @@ export function createWorkspaceHandler(deps: Dependencies) {
       if (!userId) return json({ error: 'unauthenticated' }, 401);
       const body = await request.json().catch(() => null);
       const action = body?.action;
+      if (typeof action === 'string' && action.startsWith('native_')) {
+        if (!deps.nativeApps) return json({ error: 'unavailable' }, 503);
+        return json(await deps.nativeApps(body, userId, deps));
+      }
       const members = deps.members;
       const memberDeps = {
         isAdmin: deps.isAdmin, openGit: deps.openGit,

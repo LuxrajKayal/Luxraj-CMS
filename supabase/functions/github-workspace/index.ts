@@ -8,6 +8,7 @@ import { createFileDrafts } from './file-drafts.ts';
 import { createInjectorStore } from './injector.ts';
 import { createMaintenanceStore, createWebsiteStore } from './website-controls.ts';
 import { createMembers } from './members.ts';
+import { createNativeApps } from './native-apps.ts';
 import type { StorageUsage } from '../_shared/workspace-contracts.ts';
 
 function env(name: string) {
@@ -54,6 +55,7 @@ function configure() {
     fileDrafts: createFileDrafts(client),
     commits: createCommitReviews(client, getCommitLimit, members.validateSubmission),
     members,
+    nativeApps: createNativeApps(client),
     injector: createInjectorStore(client),
     website: createWebsiteStore(client),
     maintenance: createMaintenanceStore(client),

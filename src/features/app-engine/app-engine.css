@@ -9,7 +9,6 @@
 }
 .app-engine .module-topbar { min-height: 3.1rem; padding-inline: clamp(.75rem, 2vw, 1.5rem); }
 .app-engine .module-topbar h1 { font-size: 1.16rem; white-space: normal; }
-.app-engine-preview { font-size: .75rem; }
 .app-engine-body { padding: clamp(.75rem, 2.5vw, 1.75rem); }
 .app-engine h2, .app-engine h3, .app-engine p { margin: 0; }
 .app-engine h2 { font-size: 1.13rem; }
@@ -64,6 +63,7 @@
 
 .app-engine-editor { display: grid; grid-template-columns: minmax(0, 46rem) 8rem; justify-content: space-between; gap: 1.35rem; }
 .app-engine-fields, .app-engine-description { display: grid; gap: .75rem; }
+.app-engine-editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .app-engine-fields > label:not(.app-engine-upload), .app-engine-description label { display: grid; gap: .3rem; font-weight: 600; }
 .app-engine-fields label small { font-weight: normal; }
 .app-engine-editor-actions { display: grid; gap: .55rem; align-content: start; }
@@ -109,12 +109,8 @@
 .app-engine-run-area { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem; gap: .55rem; padding: .55rem; position: relative; }
 .app-engine-run-area.is-expanded { grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem); }
 .app-engine-viewport { display: flex; flex-direction: column; gap: .55rem; min-width: 0; }
-.app-engine-example { flex: 1; display: flex; flex-direction: column; border: 1px solid var(--app-border); border-radius: .55rem; background: var(--app-panel); overflow: hidden; }
-.app-engine-example header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem; padding: .8rem; background: #eaf2fd; }
-.app-engine-example-fields { flex: 1; display: flex; flex-direction: column; gap: .6rem; padding: .8rem; }
-.app-engine-example-fields label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; }
-.app-engine-example-content { flex: 1; }
-.app-engine-example-content textarea { flex: 1; min-height: 14rem; line-height: 1.55; }
+.app-engine-native { flex: 1; min-height: 16rem; min-width: 0; overflow: auto; contain: layout style; background: var(--app-panel); }
+.app-engine-native-host { width: 100%; min-height: 100%; }
 .app-engine-file-controls { grid-column: 2; grid-row: 1; border: 1px solid var(--app-border); border-radius: .55rem; background: var(--app-panel); }
 .app-engine-file-heading { display: flex; align-items: center; gap: .4rem; padding: .18rem; }
 .app-engine-file-controls fieldset { margin: .6rem .45rem; }
@@ -128,6 +124,9 @@
 .app-engine-log ol { max-height: 8rem; overflow: auto; margin: .5rem 0 0; padding-inline-start: 1.45rem; }
 .app-engine-dialog { width: min(32rem, 94vw); }
 .app-engine-draft-list { margin-bottom: .85rem; }
+.app-engine-picker-scope { flex-wrap: wrap; }
+.app-engine-picker-scope label { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.app-engine-picker-scope select { min-width: 0; max-width: 18rem; }
 
 @media (max-width: 68rem) {
   .app-engine-card { align-items: start; flex-direction: column; }

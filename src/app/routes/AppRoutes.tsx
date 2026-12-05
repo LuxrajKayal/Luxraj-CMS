@@ -53,7 +53,7 @@ export function AppRoutes() {
         <Route path="drafts" element={<MemberDraftsPage />} />
         <Route path="profile" element={<MemberProfilePage />} />
         <Route path="workstation" element={<MemberWorkstation />} />
-        {import.meta.env.DEV && <Route path="app-engine/*" element={<AppEngine member />} />}
+        <Route path="app-engine/*" element={<AppEngine member />} />
         <Route path="tasks" element={<MemberTasksPage />} />
         <Route path="chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
       </Route>
@@ -67,7 +67,7 @@ export function AppRoutes() {
           </Route>
         </Route>
         <Route element={<DashboardLayout />}>
-          {import.meta.env.DEV && <Route path="/app-engine/*" element={<Suspense fallback={<p role="status">Loading App Engine…</p>}><AppEngine /></Suspense>} />}
+          <Route path="/app-engine/*" element={<Suspense fallback={<p role="status">Loading App Engine…</p>}><AppEngine /></Suspense>} />
           <Route path="/users-permissions" element={<Suspense fallback={<p role="status">Loading Users &amp; Permissions…</p>}>
             <UsersPermissionsPage />
           </Suspense>} />

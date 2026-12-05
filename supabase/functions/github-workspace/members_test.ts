@@ -94,8 +94,8 @@ function fixture() {
       }
       if(name==='cms_save_manual_work')return {data:args.file,error:null};
       if(name==='cms_submit_task')return {data:draftId,error:null};
-      if (name === 'cms_read_member_file') {
-        assert.equal(args.owner_id, developer);
+      if (name === 'cms_read_member_file' || name === 'cms_read_member_work') {
+        assert.equal(name === 'cms_read_member_work' ? args.actor : args.owner_id, developer);
         return { data: null, error: null };
       }
       if (['cms_member_task_progress','cms_delete_terminated_task','cms_delete_private_work','cms_force_complete_task'].includes(name)) return {data:null,error:null};
@@ -194,7 +194,7 @@ Deno.test('Restricted operations check ownership, assigned paths, profile bytes 
   tables.cms_member_apps = [{ ...tables.cms_member_apps[0], user_id: developer }];
   assert.equal((await send(author, 'member_save', { appId, file })).data.error, 'assignment_revoked');
   assert.equal((await send(developer, 'member_draft_input', { appId, fileId: draftId })).status, 404);
-  assert.deepEqual(calls, ['cms_save_member_file', 'cms_save_member_file', 'cms_save_member_file', 'cms_save_member_file', 'cms_read_member_file']);
+  assert.deepEqual(calls, ['cms_save_member_file', 'cms_save_member_file', 'cms_save_member_file', 'cms_save_member_file', 'cms_read_member_work']);
 });
 
 Deno.test('Admin can assign and replace an application but cannot carry forward the old assignment ID', async () => {
