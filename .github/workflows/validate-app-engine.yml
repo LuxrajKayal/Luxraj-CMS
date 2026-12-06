@@ -29,9 +29,9 @@ jobs:
           server=$!
           trap 'kill "$server" || true' EXIT
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:4173/tests/app-engine-browser.html >/dev/null; then break; fi
+            if curl -fsS http://127.0.0.1:4173/Luxraj-CMS/tests/app-engine-browser.html >/dev/null; then break; fi
             sleep 1
           done
-          google-chrome --headless --no-sandbox --disable-dev-shm-usage --disable-gpu --dump-dom --virtual-time-budget=20000 http://127.0.0.1:4173/tests/app-engine-browser.html > /tmp/cms-browser.html
+          google-chrome --headless --no-sandbox --disable-dev-shm-usage --disable-gpu --dump-dom --virtual-time-budget=20000 http://127.0.0.1:4173/Luxraj-CMS/tests/app-engine-browser.html > /tmp/cms-browser.html
           cat /tmp/cms-browser.html
           grep -q 'data-result="pass"' /tmp/cms-browser.html
