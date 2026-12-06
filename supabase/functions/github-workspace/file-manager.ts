@@ -35,7 +35,6 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
       (['file_inspect', 'file_save', 'profile_picture_stage'].includes(action) && !isCommit(commit)) ||
       (['file_comparison', 'verify_profile_picture'].includes(action) && (typeof revision !== 'string' || !uuid.test(revision))) ||
       (['file_save', 'profile_picture_stage'].includes(action) && originalBlob !== null && !isCommit(originalBlob)) ||
-      (body.createFolders !== undefined && (typeof body.createFolders !== 'boolean' || !['file_inspect','file_save'].includes(action))) ||
       (body.origin !== undefined && (action !== 'file_save' || !['website_control','member_submission'].includes(String(body.origin)))) ||
       (body.origin === 'member_submission' && (typeof body.submissionId !== 'string' || typeof body.submissionFileId !== 'string')) ||
       (body.submissionFileId !== undefined && body.origin !== 'member_submission')) {
@@ -88,7 +87,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
       return { drafts };
     }
     case 'file_inspect': {
-      const inspected = await git.fileTarget(repository, branch, segments, commit as string, true, body.createFolders===true);
+      const inspected = await git.fileTarget(repository, branch, segments, commit as string, true);
       await check();
       return { commit: inspected.commit, original: inspected.original };
     }
@@ -114,7 +113,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
         return { pictureId: body.pictureId, pictureUrl: picturePublicUrl(location, target) };
       }
       const link = await validateLink();
-      const inspected = await git.fileTarget(repository, branch, segments, commit as string, false, body.createFolders===true);
+      const inspected = await git.fileTarget(repository, branch, segments, commit as string);
       if (inspected.blob !== originalBlob) throw new WorkspaceError('commit_file_conflict', 409, { path: target });
       if (originalBlob && await gitBlobSha(payload.bytes) === originalBlob) throw new WorkspaceError('file_unchanged', 422);
       await check();

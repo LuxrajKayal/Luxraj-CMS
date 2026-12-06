@@ -204,20 +204,7 @@ export function createWorkspaceGit(get: Get) {
       });
       return { commit, entries: visible.sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1) };
     },
-    async fileTarget(repo: Repository, branch: string, path: string[], expected: string, read = false, createFolders = false) {
-      if(createFolders){
-        const {base,commit,sha}=await branchTree(repo,branch,expected);
-        let entries=await getTree(base,sha);
-        for(const segment of path.slice(0,-1)){
-          const normalized=segment.normalize('NFC').toLowerCase(),entry=entries.find(item=>item.path===segment);
-          if(entries.some(item=>item.path!==segment&&item.path.normalize('NFC').toLowerCase()===normalized)||entry&&!directory(entry))
-            throw new WorkspaceError('file_path_collision',409);
-          if(!entry)return {commit,blob:null,original:null};
-          entries=await getTree(base,entry.sha);
-        }
-        const entry=target(entries,path);
-        return {commit,blob:entry?.sha??null,original:read&&entry?await rawBlob(base,entry):null};
-      }
+    async fileTarget(repo: Repository, branch: string, path: string[], expected: string, read = false) {
       const { base, commit, entries } = await readDirectory(repo, branch, path.slice(0, -1), expected);
       const entry = target(entries, path);
       return { commit, blob: entry?.sha ?? null, original: read && entry ? await rawBlob(base, entry) : null };

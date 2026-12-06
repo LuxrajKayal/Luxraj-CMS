@@ -2,7 +2,6 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
 import { positiveId } from '../github-connection/github.ts';
 import { decodeBytes, encodeBytes, filePath, sha256 } from '../_shared/file-bytes.ts';
 import { allowsNativePath, type NativeDraft, type NativeGrant, type NativeRequest, type NativeScope } from '../_shared/native-app-contracts.ts';
-import { mockR2Bucket, mockR2Prefixes, isDraftId, validRelativePath, validDraftGrant, validMockR2Grant, type DraftGrant, type MockR2Grant, type UniversalDraft } from '../_shared/universal-drafts.ts';
 import type { FilePayload } from '../_shared/workspace-contracts.ts';
 import { validateFile } from './file-drafts.ts';
 import { isBranch, isCommit, WorkspaceError } from './git.ts';
@@ -30,7 +29,6 @@ function value<T>(result: { data: T; error: { message: string } | null }): T {
     const code = result.error.message;
     if (['forbidden', 'member_forbidden', 'assignment_revoked'].includes(code)) throw new WorkspaceError(code, 403);
     if (['native_conflict', 'member_file_conflict'].includes(code)) throw new WorkspaceError(code, 409);
-    if (code === 'member_storage_limit') throw new WorkspaceError(code, 422);
     if (code === 'database_limit') throw new WorkspaceError(code, 422);
     throw result.error;
   }
@@ -170,28 +168,11 @@ export function createNativeApps(client: SupabaseClient) {
             }
           }
           for (const repos of scopes.values()) await repos.remote.checkConnection();
-          const draftAccess = body.assignment.draftAccess;
-          const r2Access = body.assignment.r2Access;
-          if (draftAccess !== undefined && (!Array.isArray(draftAccess) || draftAccess.length > 500 ||
-              !draftAccess.every(g => validDraftGrant(g) && selected.includes(g.appId)))) throw invalidNative();
-          if (r2Access !== undefined && (!Array.isArray(r2Access) || r2Access.length > 500 ||
-              !r2Access.every(g => validMockR2Grant(g) && selected.includes(g.appId)))) throw invalidNative();
-          const params = { actor, target: body.userId, apps: [...new Set(selected)],
-            grants: access.map(entry => ({ repository_id: entry.repositoryId, branch: entry.branch, path: entry.path, kind: entry.kind })) };
-          if (draftAccess !== undefined || r2Access !== undefined) {
-            value(await client.rpc('cms_set_native_assignment_v2', { ...params,
-              draft_grants: draftAccess?.map(g => ({app_id:g.appId,owner_id:g.ownerId,origin:g.origin,kind:g.kind,file_id:g.fileId,folder_id:g.folderId,path:g.path})) ?? null,
-              r2_grants: r2Access?.map(g => ({app_id:g.appId,bucket:g.bucket,path:g.path,kind:g.kind})) ?? null }));
-          } else value(await client.rpc('cms_set_native_assignment', params));
+          value(await client.rpc('cms_set_native_assignment', { actor, target: body.userId, apps: [...new Set(selected)],
+            grants: access.map(entry => ({ repository_id: entry.repositoryId, branch: entry.branch, path: entry.path, kind: entry.kind })) }));
         }
         const [assigned, access] = await Promise.all([appIds(body.userId), grants(body.userId)]);
-        const draftRows = await allRows<{app_id:string;owner_id:string;origin:DraftGrant['origin'];kind:DraftGrant['kind'];file_id:string|null;folder_id:string|null;path:string}>((first,last) =>
-          client.from('cms_native_draft_grants').select('app_id,owner_id,origin,kind,file_id,folder_id,path').eq('user_id',body.userId).order('app_id').order('path').range(first,last));
-        const r2Rows = await allRows<{app_id:string;bucket:string;kind:MockR2Grant['kind'];path:string}>((first,last) =>
-          client.from('cms_native_mock_r2_grants').select('app_id,bucket,kind,path').eq('user_id',body.userId).order('app_id').order('path').range(first,last));
-        const draftAccess: DraftGrant[] = draftRows.map(g=>({appId:g.app_id,ownerId:g.owner_id,origin:g.origin,kind:g.kind,fileId:g.file_id,folderId:g.folder_id,path:g.path}));
-        const r2Access: MockR2Grant[] = r2Rows.map(g=>({appId:g.app_id,bucket:g.bucket,path:g.path,kind:g.kind}));
-        return { appIds: assigned, access, ...(draftAccess.length ? {draftAccess} : {}), ...(r2Access.length ? {r2Access} : {}) };
+        return { appIds: assigned, access };
       }
       case 'native_repositories': {
         const remote = await deps.openGit();
@@ -231,66 +212,6 @@ export function createNativeApps(client: SupabaseClient) {
             [...path, item.name].join('/'), item.kind === 'folder'))) : result.entries };
         if (!result || !('contents' in result) || result.contents === null) throw new WorkspaceError('file_too_large', 422);
         return result;
-      }
-      case 'native_mock_r2_access': {
-        if(!member)return {grants:mockR2Prefixes.map(path=>({appId:appId??'',bucket:mockR2Bucket,path,kind:'folder'}))};
-        const rows=await allRows<{app_id:string;bucket:string;kind:MockR2Grant['kind'];path:string}>((first,last)=>
-          client.from('cms_native_mock_r2_grants').select('app_id,bucket,kind,path').eq('user_id',actor).eq('app_id',appId!)
-            .order('path').range(first,last));
-        await authorize();
-        return {grants:rows.map(g=>({appId:g.app_id,bucket:g.bucket,kind:g.kind,path:g.path}))};
-      }
-      case 'native_workspace_drafts': {
-        type Row = { id:string; owner_id:string; owner_name:string; origin:UniversalDraft['origin']; name:string; path:string; folder_id:string|null; size_bytes:number; mime:string; digest:string; locked:boolean };
-        const rows = await allRows<Row>((first,last) => client.rpc('cms_universal_draft_list',{actor,app:appId ?? null,member_mode:member})
-          .order('origin').order('id').range(first,last));
-        await authorize();
-        const drafts: UniversalDraft[] = rows.map(row => ({id:row.id,ownerId:row.owner_id,ownerName:row.owner_name,origin:row.origin,
-          name:row.name,path:row.path,folderId:row.folder_id,size:row.size_bytes,mime:row.mime,digest:row.digest,locked:row.locked}));
-        return {drafts};
-      }
-      case 'native_workspace_draft': {
-        if (!isDraftId(body.id) || !['member','admin'].includes(body.origin)) throw invalidNative();
-        const draft = value(await client.rpc('cms_universal_draft_read',{actor,app:appId ?? null,member_mode:member,file_id:body.id,file_origin:body.origin}));
-        if (!draft || typeof draft.contents !== 'string') throw missing();
-        await validateFile(draft);
-        await authorize();
-        return draft;
-      }
-      case 'native_workspace_cleanup': {
-        adminOnly();
-        if(!isDraftId(body.id)||typeof body.digest!=='string'||!/^[a-f0-9]{64}$/.test(body.digest)||
-          !Array.isArray(body.destinations)||!body.destinations.length||body.destinations.length>500)throw invalidNative();
-        const row=value(await client.from('cms_admin_work_drafts').select('id,digest,size_bytes').eq('id',body.id).eq('user_id',actor).maybeSingle());
-        if(!row||row.digest!==body.digest)throw missing();
-        for(const dest of body.destinations){
-          const scope=scopeOf(dest),path=segments(dest.path);
-          if(!path.length)throw invalidNative();
-          const {repo,git,remote}=await repoFor(scope.repositoryId);
-          const head=await git.requireBranch(repo,scope.branch);
-          const actual=await git.fileTarget(repo,scope.branch,path,head,true);
-          if(!actual.original||actual.original.sha256!==row.digest||actual.original.size!==row.size_bytes)throw new WorkspaceError('file_integrity',409);
-          await remote.checkConnection();
-        }
-        await authorize();
-        const removed=value(await client.from('cms_admin_work_drafts').delete().eq('user_id',actor).eq('id',body.id).eq('digest',body.digest).select('id').maybeSingle());
-        if(!removed)throw missing();
-        return {deleted:true};
-      }
-      case 'native_workspace_save': {
-        const f=body.file;
-        if (!f || !isDraftId(f.id) || !filePath([f.name]) || !validRelativePath(f.path) ||
-          f.path.split('/').at(-1)!==f.name || (f.path.includes('/') ? !isDraftId(f.folderId) : f.folderId!==null) ||
-          (appId!==undefined && !isDraftId(appId))) throw invalidNative();
-        const payload=await validateFile(f);
-        try {
-          const id=value(await client.rpc('cms_universal_draft_save',{actor,app:appId??null,member_mode:member,
-            file_id:f.id,file_name:f.name,relative_path:f.path,folder_key:f.folderId,content_type:payload.mime,payload:f.contents,checksum:payload.sha256}));
-          return {id};
-        } catch (e) {
-          if (e && typeof e==='object' && 'code' in e && e.code==='23505') throw new WorkspaceError('member_file_conflict',409);
-          throw e;
-        }
       }
       case 'native_member_save': {
         if (!member || !nativeId(body.file?.id) || !filePath([body.file.name])) throw invalidNative();

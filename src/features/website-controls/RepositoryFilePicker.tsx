@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ChevronRight, File, FileCode, Folder, FolderOpen, Grid2X2, List, X } from 'lucide-react';
-import { downloadPublishingTemplate, templateFile } from '../app-engine/draft-transport';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import type { FileScope } from '../file-manager/FileDestination';
 import { workspaceError, workspaceRequest, type Directory } from '../workspace/api';
@@ -17,12 +16,10 @@ type Props = {
   initialSelection?: string[];
   acceptsFile?: (name: string) => boolean;
   scopeControls?: ReactNode;
-  onPickTemplate?: (file: File) => void | Promise<void>;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls, onPickTemplate }: Props) {
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls }: Props) {
   const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
-  const [templates,setTemplates]=useState(false);
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
   const [expanded, setExpanded] = useState<Set<string>>(new Set(['', ...initialFolder.split('/').filter(Boolean).map((_, i) => initialFolder.split('/').slice(0, i + 1).join('/'))]));
@@ -132,10 +129,6 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       <button type="button" className="website-icon-button" disabled={disabled} aria-label="Close file explorer" onClick={onCancel}><X size={20} /></button>
     </header>
     {scopeControls}
-    <div className="website-explorer-tools"><button type="button" aria-pressed={templates} disabled={disabled} onClick={()=>setTemplates(v=>!v)}>System Templates</button>
-      {templates&&<><span>publishing.json · Read-only</span><button type="button" disabled={disabled} onClick={downloadPublishingTemplate}>Download template</button>
-      {onPickTemplate&&(!acceptsFile||acceptsFile('publishing.json'))&&!folderOnly&&!isDestination&&<button type="button" disabled={disabled} onClick={()=>void onPickTemplate(templateFile())}>Open publishing.json</button>}</>}
-    </div>
     <div className="website-explorer-tools">
       <button type="button" disabled={!back.length||disabled} aria-label="Back" onClick={()=>{setForward(h=>[...h,folder]);navigate(back.at(-1)!,false);setBack(h=>h.slice(0,-1));}}><ArrowLeft size={17}/></button>
       <button type="button" disabled={!forward.length||disabled} aria-label="Forward" onClick={()=>{setBack(h=>[...h,folder]);navigate(forward.at(-1)!,false);setForward(h=>h.slice(0,-1));}}><ArrowRight size={17}/></button>

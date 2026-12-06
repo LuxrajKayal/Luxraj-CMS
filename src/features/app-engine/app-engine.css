@@ -142,5 +142,3 @@
 
 .app-engine-native { display: flex; flex-direction: column; }
 .app-engine-native > iframe { display: block; flex: 1; width: 100%; min-height: 16rem; border: 0; background: white; }
-
-.universal-draft-row{display:flex;align-items:center;gap:.4rem;min-width:0}.universal-draft-row>.website-file-entry{flex:1;min-width:0}.universal-draft-row input{flex:none}.website-file-entries.is-grid .universal-draft-row{align-items:flex-start}.universal-draft-row .website-file-entry span{overflow-wrap:anywhere}.universal-publication{padding:1rem;display:grid;gap:1rem}.universal-publication table{width:100%;border-collapse:collapse}.universal-publication td,.universal-publication th{text-align:left;vertical-align:top;padding:.4rem;border-bottom:1px solid #d2deec}.universal-publication input,.universal-publication select{max-width:100%;min-width:0}.universal-publication .publication-table{overflow:auto}.universal-publication .publication-error{color:#a32828}.universal-publication .publication-mock{color:#9b5d10}

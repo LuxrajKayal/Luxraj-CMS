@@ -7,11 +7,11 @@ import { acceptsType, nativeRequest } from './native-client';
 const isRevoked = (failure: unknown) => failure instanceof Error && ['assignment_revoked', 'member_forbidden'].includes(failure.message);
 
 export function NativePicker({ label, member = false, appId, initial, initialPath, paths, accept, multiple, folderOnly,
-  destination, busy, requestError, onPick, onCancel, onDraft, onDenied, onTemplate }: {
+  destination, busy, requestError, onPick, onCancel, onDraft, onDenied }: {
   label: string; member?: boolean; appId?: string; initial?: NativeScope; initialPath?: string; paths?: string[];
   accept?: string; multiple?: boolean; folderOnly?: boolean; destination?: string; busy?: boolean; requestError?: string;
   onPick(paths: string[], scope: NativeScope): void | Promise<void>; onCancel(): void;
-  onDraft?(scope?: NativeScope): void; onDenied?(): void; onTemplate?(file:File):void|Promise<void>;
+  onDraft?(scope?: NativeScope): void; onDenied?(): void;
 }) {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repositoryId, setRepository] = useState(0);
@@ -66,7 +66,7 @@ export function NativePicker({ label, member = false, appId, initial, initialPat
     initialPath={restoring ? initialPath : undefined} initialSelection={restoring ? paths : undefined}
     multiple={multiple} folderOnly={folderOnly} allowRootFolder={folderOnly && ready}
     destination={ready ? restoring ? destination : destination?.split('/').at(-1) : undefined}
-    onPickTemplate={onTemplate} onCancel={onCancel} onPick={selection => ready ? onPick(selection, scope) : undefined}
+    onCancel={onCancel} onPick={selection => ready ? onPick(selection, scope) : undefined}
     onPickDraft={onDraft && (ready || member) ? () => onDraft(ready ? scope : undefined) : undefined}
     scopeControls={<div className="website-explorer-tools app-engine-picker-scope">
       <label>Repository <select disabled={busy} value={repositoryId} onChange={event => {
