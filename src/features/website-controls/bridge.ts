@@ -2,15 +2,15 @@ import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
 
 export type ExecutionMode = 'internal' | 'local';
-export type SandboxModes = { input: 'local' | 'repository'; output: 'local' | 'draft' };
+export type SandboxModes = { input: 'local' | 'repository' | 'draft'; output: 'local' | 'draft' };
 export type SandboxMode = ExecutionMode | SandboxModes;
-export type NativeFileRequest = { id: number; multiple: boolean; accept: string };
+export type NativeFileRequest = { id: number; multiple: boolean; accept: string; folder?: boolean };
 
-export type GeneratedOutput = { name: string; blob: Blob; destination: string };
+export type GeneratedOutput = { name: string; blob: Blob; destination: string; path?: string };
 
 // Runs inside the opaque-origin document. Keep this function independent of the CMS bundle.
 function bootstrap(nonce: string, mode: SandboxMode) {
-  const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input === 'repository';
+  const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input !== 'local';
   const outputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.output === 'draft';
   const appEngine = typeof mode !== 'string';
   let nextRequest = 0;
@@ -50,12 +50,12 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   }
   function pick(input: HTMLInputElement) {
     if (!inputMode() || input.type !== 'file' || input.matches(':disabled') ||
-        input.hasAttribute('webkitdirectory')) return false;
+        (!appEngine && input.hasAttribute('webkitdirectory'))) return false;
     // A single active native picker, with cancellation if another input requests a file.
     pending.clear();
     const id = ++nextRequest;
     pending.set(id, input);
-    send({ type: 'native-pick', id, multiple: input.multiple, accept: input.accept });
+    send({ type: 'native-pick', id, multiple: input.multiple || input.hasAttribute('webkitdirectory'), accept: input.accept, folder: input.hasAttribute('webkitdirectory') });
     return true;
   }
   function capture(anchor: HTMLAnchorElement) {
@@ -130,12 +130,15 @@ function bootstrap(nonce: string, mode: SandboxMode) {
         port.postMessage({ type: 'mode-ready', mode });
         return;
       }
-      if (appEngine && message?.type === 'modes' && ['local', 'repository'].includes(message.input) && ['local', 'draft'].includes(message.output)) {
+      if (appEngine && message?.type === 'modes' && ['local', 'repository', 'draft'].includes(message.input) && ['local', 'draft'].includes(message.output)) {
         const oldInput = inputMode();
         mode = { input: message.input, output: message.output };
         if (oldInput && !inputMode()) { pending.clear(); files = []; for (const listener of listeners) listener([]); }
         port.postMessage({ type: 'modes-ready', input: message.input, output: message.output });
         return;
+      }
+      if ((message?.type === 'native-files' || message?.type === 'files') && Array.isArray(message.files) && Array.isArray(message.relativePaths)) {
+        message.files.forEach((file:File,i:number)=>{const path=message.relativePaths[i];if(typeof path==='string'&&path)Object.defineProperty(file,'webkitRelativePath',{value:path,configurable:true});});
       }
       if (message?.type === 'native-files') {
         const input = pending.get(message.id);
@@ -146,6 +149,7 @@ function bootstrap(nonce: string, mode: SandboxMode) {
           const transfer = new DataTransfer();
           for (const file of message.files) transfer.items.add(file);
           input.files = transfer.files;
+          if(Array.isArray(message.relativePaths)) Array.from(input.files??[]).forEach((file,i)=>{const path=message.relativePaths[i];if(typeof path==='string'&&path)Object.defineProperty(file,'webkitRelativePath',{value:path,configurable:true});});
           input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         } catch {
@@ -171,10 +175,12 @@ export function controlDocument(source: string, nonce: string, mode: SandboxMode
   return source.slice(0, preamble) + '<base href="about:srcdoc">' + script + source.slice(preamble);
 }
 
-export function outputBatch(value: unknown, destinations: string[]): GeneratedOutput[] {
+export function outputBatch(value: unknown, destinations: string[], preservePaths = false): GeneratedOutput[] {
   if (!Array.isArray(value) || !value.length) throw new Error('The application must send at least one output file.');
   return value.map((item, index) => {
-    if (!item || typeof item.name !== 'string' || !filePath([item.name])) {
+    const declared = preservePaths && item && typeof item.name === 'string' ? (typeof item.path === 'string' ? item.path : item.name) : undefined;
+    const name = declared ? declared.split('/').at(-1)! : item?.name;
+    if (!item || typeof item.name !== 'string' || !filePath([name]) || (preservePaths && (!declared || !filePath(declared.split('/')) || (item.name !== declared && item.name !== name)))) {
       throw new Error('Each generated file needs a valid filename.');
     }
     const mime = typeof item.type === 'string' && item.type.length <= 128 ? item.type : '';
@@ -187,7 +193,7 @@ export function outputBatch(value: unknown, destinations: string[]): GeneratedOu
     } else throw new Error('Use text, a File or Blob, or an array of bytes for each output.');
     if (blob.size > maxFileBytes) throw new Error(item.name + ' exceeds the existing 8 MiB file limit.');
     const suggested = typeof item.path === 'string' && filePath(item.path.split('/')) ? item.path : item.name;
-    return { name: item.name, blob, destination: destinations[index] ?? suggested };
+    return { name, blob, destination: destinations[index] ?? suggested, ...(preservePaths ? {path: declared} : {}) };
   });
 }
 

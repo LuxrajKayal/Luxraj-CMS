@@ -31,7 +31,7 @@ export async function packFile(id: string, name: string, blob: Blob) {
   return { id, name, size: bytes.length, sha256: await sha256(bytes), contents: encodeBytes(bytes), mime: blob.type || mimeForName(name) };
 }
 
-export type AppPreferences = { expanded?: boolean; input?: 'local' | 'repository'; output?: 'local' | 'draft';
+export type AppPreferences = { expanded?: boolean; input?: 'local' | 'repository' | 'draft'; output?: 'local' | 'draft';
   scope?: NativeScope; folder?: string; paths?: string[]; destination?: string; outputScope?: NativeScope };
 const prefix = 'luxraj:app-engine:';
 export const preferenceKey = (user: string, app: string) => prefix + user + ':' + app;

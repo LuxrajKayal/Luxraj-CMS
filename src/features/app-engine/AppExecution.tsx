@@ -5,6 +5,9 @@ import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { useEditBuffers } from '../workspace/EditBuffers';
 import { workspaceError, workspaceRequest } from '../workspace/api';
 import { AppTopbar, useRunningAppNavigation } from './PreviewChrome';
+import { UniversalDraftExplorer } from './UniversalDraftExplorer';
+import { readUniversalDraft } from './draft-transport';
+import type { UniversalDraft } from '../../../supabase/functions/_shared/universal-drafts';
 import { NativePicker } from './NativePicker';
 import { acceptsType, appLogs, appendAppLog, nativeRequest, packFile, preferenceKey, readPreference, unpackFile,
   writePreference, type AppPreferences } from './native-client';
@@ -12,7 +15,7 @@ import { connectSandbox, outputBatch, type NativeFileRequest, type SandboxModes 
 import { prepareAppDocument } from './app-package';
 
 type Destination = { scope: NativeScope; path: string };
-type Output = { id: string; name: string; blob: Blob; destination?: Destination; status?: string };
+type Output = { id: string; name: string; path?: string; folderId?: string|null; blob: Blob; destination?: Destination; status?: string };
 const deniedAccess = (failure: unknown) => failure instanceof Error && ['assignment_revoked', 'member_forbidden'].includes(failure.message);
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
 const bufferKey = (repositoryId: number, branch: string, path: string) => JSON.stringify([repositoryId, branch, path]);
@@ -83,6 +86,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   const prefsKey = preferenceKey(userId, app.id);
   const [preferences, setPreferences] = useState(() => readPreference<AppPreferences>(prefsKey, {}));
   const [pendingInput, setPendingInput] = useState<NativeFileRequest>();
+  const [directDraft,setDirectDraft]=useState(false);
   const [draftScope, setDraftScope] = useState<{ scope?: NativeScope }>();
   const [drafts, setDrafts] = useState<NativeDraft[]>([]);
   const [outputId, setOutputId] = useState<string>();
@@ -136,12 +140,12 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         if (data.type === 'app-log' && typeof data.message === 'string') { log(data.message); return; }
         if (data.type === 'app-dirty' && typeof data.value === 'boolean') { setDirty(data.value); return; }
         if (data.type === 'bridge-error') { setError(String(data.message)); log(String(data.message)); return; }
-        if (data.type === 'native-pick' && modes().input === 'repository' && Number.isSafeInteger(data.id) && typeof data.multiple === 'boolean') {
-          const next = { id: data.id as number, multiple: data.multiple, accept: typeof data.accept === 'string' ? data.accept : '' };
-          pending.current = next; setPendingInput(next); setDraftScope(undefined); setInputError(''); return;
+        if (data.type === 'native-pick' && modes().input !== 'local' && Number.isSafeInteger(data.id) && typeof data.multiple === 'boolean') {
+          const next = { id: data.id as number, multiple: data.multiple, accept: typeof data.accept === 'string' ? data.accept : '', folder: data.folder===true };
+          pending.current = next; setPendingInput(next); setDirectDraft(modes().input==='draft'); setDraftScope(undefined); setInputError(''); return;
         }
-        if (data.type === 'pick' && modes().input === 'repository') {
-          const next = { id: 0, multiple: true, accept: '' }; pending.current = next; setPendingInput(next); setDraftScope(undefined); setInputError(''); return;
+        if (data.type === 'pick' && modes().input !== 'local') {
+          const next = { id: 0, multiple: true, accept: '' }; pending.current = next; setPendingInput(next); setDirectDraft(modes().input==='draft'); setDraftScope(undefined); setInputError(''); return;
         }
         if (data.type === 'local-download') {
           if (modes().output !== 'local') { log('Local download cancelled because output mode changed.'); return; }
@@ -157,8 +161,17 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         }
         if (modes().output !== 'draft' || (data.type !== 'download' && data.type !== 'outputs')) return;
         try {
-          const batch = outputBatch(data.type === 'download' ? [data.output] : data.outputs, []);
-          setOutputs(items => [...items, ...batch.map(item => ({ id: crypto.randomUUID(), name: item.name, blob: item.blob }))]);
+          const batch = outputBatch(data.type === 'download' ? [data.output] : data.outputs, [], true);
+          setOutputs(items => {
+            const groups=new Map<string,string>();
+            for(const item of items)if(item.status!=='saved'&&item.folderId&&item.path)groups.set(item.path.split('/')[0],item.folderId);
+            const added=batch.map(item=>{
+              const id=crypto.randomUUID(),path=item.path??item.name,root=path.split('/')[0];
+              if(path.includes('/')&&!groups.has(root))groups.set(root,crypto.randomUUID());
+              return {id,name:item.name,path,folderId:path.includes('/')?groups.get(root)!:null,blob:item.blob};
+            });
+            return [...items,...added];
+          });
           setStatus(''); setError(''); log('Generated output ready to save as a draft.');
         } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); log(message); }
       }, () => {
@@ -183,7 +196,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
 
   function closeInput() {
     if (pending.current) session.current?.send({ type: 'native-cancel', id: pending.current.id });
-    pending.current = undefined; setPendingInput(undefined); setDraftScope(undefined); setInputError('');
+    pending.current = undefined; setPendingInput(undefined); setDirectDraft(false); setDraftScope(undefined); setInputError('');
   }
   async function deliver(read: (signal: AbortSignal) => Promise<File[]>, scope?: NativeScope, paths?: string[]) {
     const signal = active.current;
@@ -192,10 +205,11 @@ export function AppExecution({ app, back, member, userId, revoke }: {
     setReading(true); setError(''); setInputError('');
     try {
       const files = await read(signal);
-      if (signal.aborted || pending.current !== request || modes().input !== 'repository') return;
+      if (signal.aborted || pending.current !== request || modes().input === 'local') return;
       if (!request.multiple && files.length !== 1) throw new Error('Select one file.');
-      if (request.id === 0) session.current?.send({ type: 'files', files });
-      else session.current?.send({ type: 'native-files', id: request.id, files });
+      const relativePaths=files.map(file=>file.webkitRelativePath||'');
+      if (request.id === 0) session.current?.send({ type: 'files', files, relativePaths });
+      else session.current?.send({ type: 'native-files', id: request.id, files, relativePaths });
       pending.current = undefined;
       if (scope && paths) setPreferences(value => ({ ...value, scope, paths, folder: parentOf(paths.at(-1) ?? '') }));
       log('Opened ' + files.length + (files.length === 1 ? ' file.' : ' files.'));
@@ -240,6 +254,9 @@ export function AppExecution({ app, back, member, userId, revoke }: {
       return files;
     });
   }
+  async function readUniversal(selected:UniversalDraft[]) {
+    await deliver(async signal=>{const files:File[]=[];for(const d of selected)files.push(await readUniversalDraft(d,mode,signal));return files;});
+  }
   async function stageRepository(item: Output, signal: AbortSignal) {
     const { scope, path } = item.destination!;
     const current = await workspaceRequest({ action: 'load' }, signal);
@@ -259,11 +276,11 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   async function saveDrafts() {
     const signal = active.current;
     if (!signal || signal.aborted || saving) return;
-    const targets = captured.map(item => item.destination && JSON.stringify([item.destination.scope.repositoryId,
-      item.destination.scope.branch, item.destination.path.normalize('NFC').toLowerCase()]));
-    if (!member && (captured.some(item => !item.destination || !filePath(item.destination.path.split('/'))) ||
-        new Set(targets).size !== targets.length)) {
-      setError('Choose a different repository destination for each output.'); return;
+    const targets=captured.filter(item=>item.destination).map(item=>JSON.stringify([item.destination!.scope.repositoryId,item.destination!.scope.branch,item.destination!.path.normalize('NFC').toLowerCase()]));
+    const nested=captured.filter(item=>item.folderId).map(item=>item.folderId+':'+item.path);
+    if((!member&&captured.some(item=>item.destination&&!filePath(item.destination.path.split('/'))))||
+      new Set(targets).size!==targets.length||new Set(nested).size!==nested.length){
+      setError('Duplicate or invalid output paths. Correct the generated output before saving.');return;
     }
     setSaving(true); setError(''); setStatus('');
     let saved = 0;
@@ -271,9 +288,10 @@ export function AppExecution({ app, back, member, userId, revoke }: {
       if (signal.aborted) return;
       let result = 'saved';
       try {
-        if (member) await nativeRequest({ action: 'native_member_save', member: true, appId: app.id,
-          file: await packFile(item.id, item.name, item.blob) }, signal);
-        else await stageRepository(item, signal);
+        if (member&&!item.folderId) await nativeRequest({ action: 'native_member_save', member: true, appId: app.id,
+          file: await packFile(item.id,item.name,item.blob) },signal);
+        else if(!member&&item.destination) await stageRepository(item,signal);
+        else await nativeRequest({action:'native_workspace_save',...mode,file:{...await packFile(item.id,item.name,item.blob),path:item.path??item.name,folderId:item.folderId??null}},signal);
         saved++;
       } catch (failure) {
         if (member && deniedAccess(failure)) { denied(); return; }
@@ -297,11 +315,12 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         {error && <p role="alert" className="app-engine-error">{error}</p>}
         {!!outputs.length && <section className="app-engine-panel app-engine-output" aria-label="Generated outputs">
           <h2>Generated outputs</h2>
+          {!member&&<p>Without an explicit repository destination, outputs are saved to My Drafts for later publication.</p>}
           {!member && captured.length > 1 && <button type="button" disabled={saving} onClick={() => setBulkDestination(true)}>
             Choose destination for all</button>}
           <ul className="app-engine-file-list">
             {outputs.map(item => <li key={item.id}>
-              <span>{item.name}{item.status && <small role={item.status === 'saved' ? 'status' : 'alert'}> · {item.status}</small>}</span>
+              <span>{item.path??item.name}{item.status && <small role={item.status === 'saved' ? 'status' : 'alert'}> · {item.status}</small>}</span>
               {!member && item.status !== 'saved' && <button type="button" disabled={saving} onClick={() => setOutputId(item.id)}>
                 {item.destination?.path || 'Choose destination'}</button>}
               {item.status !== 'saved' && <button type="button" disabled={saving} className="app-engine-icon-button"
@@ -324,6 +343,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
           <fieldset><legend>Input</legend>
             <label><input type="radio" name="app-engine-input" checked={input === 'local'} onChange={() => setPreferences(value => ({ ...value, input: 'local' }))} /> Select from Local</label>
             <label><input type="radio" name="app-engine-input" checked={input === 'repository'} onChange={() => setPreferences(value => ({ ...value, input: 'repository' }))} /> Select from Repository</label>
+            <label><input type="radio" name="app-engine-input" checked={input === 'draft'} onChange={() => setPreferences(value => ({ ...value, input: 'draft' }))} /> Select from Draft</label>
           </fieldset>
           <fieldset><legend>Output</legend>
             <label><input type="radio" name="app-engine-output" checked={output === 'local'} onChange={() => setPreferences(value => ({ ...value, output: 'local' }))} /> Save Locally</label>
@@ -337,15 +357,18 @@ export function AppExecution({ app, back, member, userId, revoke }: {
       <ol aria-label="Execution log entries">{messages.map((entry, index) =>
         <li key={entry.time + ':' + index}><time dateTime={new Date(entry.time).toISOString()}>{new Date(entry.time).toLocaleString()}</time> · {entry.message}</li>)}</ol>
     </details>
-    {pendingInput && !draftScope && <NativePicker {...mode} label="Open repository file" multiple={pendingInput.multiple}
+    {pendingInput && directDraft && <UniversalDraftExplorer {...mode} userId={userId} label="Open Draft" multiple={pendingInput.multiple} folderOnly={pendingInput.folder} accept={pendingInput.accept}
+      busy={reading} errorMessage={inputError} onPick={readUniversal} onCancel={closeInput} onTemplate={file=>deliver(async()=>[file])}
+      onLegacy={!member?()=>setDirectDraft(false):undefined} onDenied={denied}/>}
+    {pendingInput && !directDraft && !draftScope && <NativePicker {...mode} label="Open repository file" multiple={pendingInput.multiple}
       accept={pendingInput.accept} initial={preferences.scope} initialPath={preferences.folder} paths={preferences.paths}
-      busy={reading} requestError={inputError} onPick={readRepository} onCancel={closeInput} onDraft={browseDrafts} onDenied={denied} />}
-    {pendingInput && draftScope && <DraftPicker drafts={drafts} multiple={pendingInput.multiple} busy={reading} error={inputError}
+      busy={reading} requestError={inputError} onPick={readRepository} onCancel={closeInput} onTemplate={file=>deliver(async()=>[file])} onDraft={browseDrafts} onDenied={denied} />}
+    {pendingInput && !directDraft && draftScope && <DraftPicker drafts={drafts} multiple={pendingInput.multiple} busy={reading} error={inputError}
       close={closeInput} back={() => { setInputError(''); setDraftScope(undefined); }} pick={readDrafts} />}
     {bulkDestination && <NativePicker label="Choose destination for all outputs" folderOnly initial={preferences.outputScope}
       initialPath={preferences.destination} onCancel={() => setBulkDestination(false)} onPick={([folder], scope) => {
         setOutputs(items => items.map(file => file.status === 'saved' ? file : {
-          ...file, destination: { scope, path: folder ? folder + '/' + file.name : file.name }, status: undefined,
+          ...file, destination: { scope, path: folder ? folder + '/' + (file.path??file.name) : (file.path??file.name) }, status: undefined,
         }));
         setPreferences(value => ({ ...value, outputScope: scope, destination: folder }));
         setBulkDestination(false); setError('');

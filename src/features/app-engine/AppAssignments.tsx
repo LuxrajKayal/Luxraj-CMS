@@ -4,12 +4,21 @@ import { PersonAvatar } from '../people/MemberWorkspace';
 import { roleName } from '../people/AccountDetails';
 import { AppTopbar, useUnsavedApp } from './PreviewChrome';
 import type { NativeApp, NativeAssignment, NativeMember, NativeScope } from '../../../supabase/functions/_shared/native-app-contracts';
+import { UniversalDraftExplorer } from './UniversalDraftExplorer';
+import { useAuth } from '../../core/auth/AuthProvider';
+import { mockR2Bucket,mockR2Prefixes,validRelativePath } from '../../../supabase/functions/_shared/universal-drafts';
+import type { DraftTarget } from './draft-transport';
 import { NativePicker } from './NativePicker';
 import { nativeRequest } from './native-client';
 import { workspaceError } from '../workspace/api';
 const emptyAssignment: NativeAssignment = { appIds: [], access: [] };
 
 export function AppAssignments({ apps }: { apps: NativeApp[] }) {
+  const {session}=useAuth();
+  const [draftPicker,setDraftPicker]=useState(false);
+  const [grantApp,setGrantApp]=useState('');
+  const [mockPath,setMockPath]=useState(mockR2Prefixes[0]);
+  const [mockKind,setMockKind]=useState<'file'|'folder'>('folder');
   const [query, setQuery] = useState('');
   const [members, setMembers] = useState<NativeMember[]>();
   const [member, setMember] = useState<NativeMember>();
@@ -21,6 +30,7 @@ export function AppAssignments({ apps }: { apps: NativeApp[] }) {
   const [picker, setPicker] = useState<'file' | 'folder'>();
   const [notice, setNotice] = useState('');
   const dirty = editing !== saved;
+  const selectedApp=editing.appIds.includes(grantApp)?grantApp:editing.appIds[0]??'';
   const discard = 'Discard unsaved assignment changes?';
   useUnsavedApp(dirty || busy, discard);
   useEffect(() => {
@@ -42,7 +52,9 @@ export function AppAssignments({ apps }: { apps: NativeApp[] }) {
 
   function toggleApp(id: string) {
     setNotice('');
-    setEditing(current => ({ ...current, appIds: current.appIds.includes(id) ? current.appIds.filter(item => item !== id) : [...current.appIds, id] }));
+    setEditing(current => ({ ...current, appIds: current.appIds.includes(id) ? current.appIds.filter(item => item !== id) : [...current.appIds, id],
+      ...(current.draftAccess?{draftAccess:current.draftAccess.filter(g=>g.appId!==id)}:{}),
+      ...(current.r2Access?{r2Access:current.r2Access.filter(g=>g.appId!==id)}:{}) }));
   }
   function pickPaths(paths: string[], scope: NativeScope) {
     if (!picker) return;
@@ -54,6 +66,11 @@ export function AppAssignments({ apps }: { apps: NativeApp[] }) {
     setPicker(undefined);
   }
 
+  function grantDraft(targets:DraftTarget[]) {
+    if(!selectedApp)return;
+    setEditing(current=>{const next=[...(current.draftAccess??[])];for(const t of targets){const grant={...t,appId:selectedApp};if(!next.some(g=>JSON.stringify(g)===JSON.stringify(grant)))next.push(grant);}return {...current,draftAccess:next};});
+    setDraftPicker(false);setNotice('');
+  }
   return <>
     <AppTopbar title="Assign Apps" back="/app-engine" />
     <div className="app-engine-body app-engine-assignment">
@@ -103,10 +120,27 @@ export function AppAssignments({ apps }: { apps: NativeApp[] }) {
             </li>)}
           </ul>}
         </section>
+        <section>
+          <h3>Authorized Draft Access</h3>
+          <p>Grant a selected application access to individual private drafts or entire folders.</p>
+          <label>Application <select disabled={busy||!editing.appIds.length} value={selectedApp} onChange={e=>setGrantApp(e.target.value)}><option value="">Select assigned app</option>{apps.filter(a=>editing.appIds.includes(a.id)).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          <button type="button" disabled={busy||!selectedApp} onClick={()=>setDraftPicker(true)}><Plus size={16}/> Add draft file or folder access</button>
+          <ul className="app-engine-file-list">{(editing.draftAccess??[]).map((g,i)=><li key={i}>{g.kind==='folder'?<Folder size={18}/>:<File size={18}/>}<span>{g.path} <small>· {apps.find(a=>a.id===g.appId)?.name??g.appId} · {g.origin}</small></span><button type="button" disabled={busy} aria-label={'Remove draft access to '+g.path} onClick={()=>{setEditing(v=>({...v,draftAccess:(v.draftAccess??[]).filter((_,j)=>i!==j)}));setNotice('');}}><X size={17}/></button></li>)}</ul>
+        </section>
+        <section>
+          <h3>Authorized R2 Access (Mock)</h3>
+          <p>No live R2 connection. These grants prepare the application permission contract only.</p>
+          <label>Bucket <strong>{mockR2Bucket}</strong></label>
+          <label>Path <input value={mockPath} onChange={e=>setMockPath(e.target.value)} list="mock-r2-prefixes"/></label>
+          <datalist id="mock-r2-prefixes">{mockR2Prefixes.map(p=><option value={p} key={p}/>)}</datalist>
+          <label>Kind <select value={mockKind} onChange={e=>setMockKind(e.target.value as 'file'|'folder')}><option value="file">File</option><option value="folder">Folder</option></select></label>
+          <button type="button" disabled={busy||!selectedApp||!validRelativePath(mockPath)} onClick={()=>{setEditing(v=>{const g={appId:selectedApp,bucket:mockR2Bucket,path:mockPath,kind:mockKind};return {...v,r2Access:[...(v.r2Access??[]).filter(x=>JSON.stringify(x)!==JSON.stringify(g)),g]};});setNotice('');}}>Add mock R2 access</button>
+          <ul className="app-engine-file-list">{(editing.r2Access??[]).map((g,i)=><li key={i}><span>{g.bucket}/{g.path} <small>· {apps.find(a=>a.id===g.appId)?.name}</small></span><button type="button" disabled={busy} aria-label={'Remove R2 access to '+g.path} onClick={()=>setEditing(v=>({...v,r2Access:(v.r2Access??[]).filter((_,j)=>i!==j)}))}><X size={17}/></button></li>)}</ul>
+        </section>
         {notice && <p role="status" className="app-engine-status">{notice}</p>}
         <footer className="app-engine-actions app-engine-assignment-footer">
           <button type="button" disabled={busy || !editing.appIds.length} onClick={() => {
-            setEditing({ ...editing, appIds: [] }); setNotice('');
+            setEditing({ ...editing, appIds: [], ...(editing.draftAccess?{draftAccess:[]}:{}), ...(editing.r2Access?{r2Access:[]}:{}) }); setNotice('');
           }}>Remove All</button>
           <button type="button" disabled={busy || !dirty} onClick={() => { setEditing(saved); setNotice(''); }}>Cancel</button>
           <button type="button" className="app-engine-primary" disabled={busy || !dirty} onClick={async () => {
@@ -121,6 +155,7 @@ export function AppAssignments({ apps }: { apps: NativeApp[] }) {
         </>}
       </section>
     </div>
+    {draftPicker&&<UniversalDraftExplorer userId={session?.user.id??''} assignment label="Authorize draft files or folders" onPick={(_,targets)=>grantDraft(targets)} onCancel={()=>setDraftPicker(false)}/>}
     {picker && <NativePicker
       label={picker === 'folder' ? 'Authorize repository folder' : 'Authorize repository files'}
       multiple={picker === 'file'} folderOnly={picker === 'folder'}
