@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
 import type { NativeApp, NativeRequest } from '../supabase/functions/_shared/native-app-contracts';
@@ -239,4 +239,92 @@ test('routes local output through parent-origin Blob URLs without creating draft
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+
+test('assigns one repository folder to all pending drafts and preserves saved files and individual overrides', async () => {
+  workspace.mockImplementation(async ({ action, path }: { action: string; path?: string[] }) => {
+    if (action === 'load') return { selection: { repositoryId: repo.id, branch: 'main' } };
+    if (action === 'file_manager_tree') return { commit: installed.revision, entries: [] };
+    if (action === 'file_inspect') return { original: null, commit: installed.revision };
+    if (action === 'file_save') return { draft: { path: path?.join('/') } };
+    throw new Error(action);
+  });
+  open('/app-engine/run/writer');
+  await screen.findByTitle('Writer');
+  await waitFor(() => expect(bridge.receive).toBeDefined());
+  fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
+  const generate = (names: string[]) => act(() => names.forEach(name => bridge.receive!({
+    type: 'download', output: { name, data: new Blob(['result'], { type: 'text/plain' }) },
+  })));
+  generate(['first.txt', 'second.txt']);
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose destination for all' }));
+  const picker = await screen.findByRole('dialog', { name: 'Choose destination for all outputs' });
+  fireEvent.click(await within(picker).findByRole('button', { name: 'Open folder native' }));
+  const selectFolder = within(picker).getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
+  await waitFor(() => expect(selectFolder.disabled).toBe(false));
+  fireEvent.click(selectFolder);
+  expect(screen.getByRole('button', { name: 'native/first.txt' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'native/second.txt' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'native/second.txt' }));
+  const individual = await screen.findByRole('dialog', { name: 'Choose draft destination' });
+  fireEvent.change(within(individual).getByRole('textbox', { name: 'File name' }), { target: { value: 'renamed.txt' } });
+  const confirm = within(individual).getByRole<HTMLButtonElement>('button', { name: 'Use destination' });
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(confirm);
+  expect(screen.getByRole('button', { name: 'native/renamed.txt' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  expect(await screen.findByText('2 drafts saved.')).toBeTruthy();
+  expect(workspace.mock.calls.filter(([body]) => body.action === 'file_save').map(([body]) => body.path)).toEqual([
+    ['native', 'first.txt'], ['native', 'renamed.txt'],
+  ]);
+  generate(['third.txt', 'fourth.txt']);
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose destination for all' }));
+  const nextPicker = await screen.findByRole('dialog', { name: 'Choose destination for all outputs' });
+  fireEvent.click(within(nextPicker).getByRole('button', { name: 'Root' }));
+  const root = within(nextPicker).getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
+  await waitFor(() => expect(root.disabled).toBe(false));
+  fireEvent.click(root);
+  expect(screen.getByRole('button', { name: 'third.txt' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'fourth.txt' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Save Drafts' }));
+  await waitFor(() => expect(workspace.mock.calls.filter(([body]) => body.action === 'file_save').length).toBe(4));
+  expect(workspace.mock.calls.filter(([body]) => body.action === 'file_save').map(([body]) => body.path)).toEqual([
+    ['native', 'first.txt'], ['native', 'renamed.txt'], ['third.txt'], ['fourth.txt'],
+  ]);
+});
+
+test('protects even a clean running session, offers the exact new-tab route, cancels, and permits explicit departure', async () => {
+  render(<MemoryRouter initialEntries={['/app-engine/run/writer']}><Link to="/source-control?scope=all">Source Control</Link><Routes>
+    <Route path="/app-engine/*" element={<AppEngine />} />
+    <Route path="/source-control" element={<h1>Source Control page</h1>} />
+  </Routes></MemoryRouter>);
+  const frame = await screen.findByTitle('Writer');
+  await waitFor(() => expect(bridge.receive).toBeDefined());
+  const source = screen.getByRole('link', { name: 'Source Control' });
+  fireEvent.click(source);
+  const gate = await screen.findByRole('dialog', { name: 'Application session active' });
+  const newTab = within(gate).getByRole('link', { name: 'Open in New Tab' }) as HTMLAnchorElement;
+  expect(newTab.href).toBe(source.getAttribute('href')?.startsWith('http') ? source.getAttribute('href') : new URL(source.getAttribute('href')!, window.location.href).href);
+  expect(newTab.target).toBe('_blank');
+  expect(newTab.rel).toContain('noopener');
+  fireEvent.click(within(gate).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog', { name: 'Application session active' })).toBeNull();
+  expect(screen.getByTitle('Writer')).toBe(frame);
+  expect(bridge.close).not.toHaveBeenCalled();
+  fireEvent.click(source);
+  const again = await screen.findByRole('dialog', { name: 'Application session active' });
+  const openNew = within(again).getByRole('link', { name: 'Open in New Tab' });
+  // Prevent jsdom navigation without changing the real browser's native new-tab action.
+  openNew.addEventListener('click', event => event.preventDefault(), { once: true });
+  fireEvent.click(openNew);
+  expect(screen.queryByRole('dialog', { name: 'Application session active' })).toBeNull();
+  expect(screen.getByTitle('Writer')).toBe(frame);
+  expect(bridge.close).not.toHaveBeenCalled();
+  fireEvent.click(source);
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Application session active' })).getByRole('button', { name: 'End Session and Continue' }));
+  expect(await screen.findByRole('heading', { name: 'Source Control page' })).toBeTruthy();
+  expect(screen.queryByTitle('Writer')).toBeNull();
+  expect(bridge.close).toHaveBeenCalled();
 });

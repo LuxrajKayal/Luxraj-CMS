@@ -4,7 +4,7 @@ import type { NativeApp, NativeDraft, NativeScope } from '../../../supabase/func
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { useEditBuffers } from '../workspace/EditBuffers';
 import { workspaceError, workspaceRequest } from '../workspace/api';
-import { AppTopbar, useUnsavedApp } from './PreviewChrome';
+import { AppTopbar, useRunningAppNavigation } from './PreviewChrome';
 import { NativePicker } from './NativePicker';
 import { acceptsType, appLogs, appendAppLog, nativeRequest, packFile, preferenceKey, readPreference, unpackFile,
   writePreference, type AppPreferences } from './native-client';
@@ -86,6 +86,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   const [draftScope, setDraftScope] = useState<{ scope?: NativeScope }>();
   const [drafts, setDrafts] = useState<NativeDraft[]>([]);
   const [outputId, setOutputId] = useState<string>();
+  const [bulkDestination, setBulkDestination] = useState(false);
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -112,7 +113,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   const mode = { member, appId: app.id };
   const destination = outputs.find(file => file.id === outputId);
   const captured = outputs.filter(item => item.status !== 'saved');
-  useUnsavedApp(dirty || captured.length > 0 || saving, 'Leave this app and discard unsaved output?');
+  const navigationGate = useRunningAppNavigation(dirty || captured.length > 0 || saving);
   useEffect(() => { writePreference(prefsKey, preferences); }, [preferences, prefsKey]);
 
   useEffect(() => {
@@ -296,6 +297,8 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         {error && <p role="alert" className="app-engine-error">{error}</p>}
         {!!outputs.length && <section className="app-engine-panel app-engine-output" aria-label="Generated outputs">
           <h2>Generated outputs</h2>
+          {!member && captured.length > 1 && <button type="button" disabled={saving} onClick={() => setBulkDestination(true)}>
+            Choose destination for all</button>}
           <ul className="app-engine-file-list">
             {outputs.map(item => <li key={item.id}>
               <span>{item.name}{item.status && <small role={item.status === 'saved' ? 'status' : 'alert'}> · {item.status}</small>}</span>
@@ -339,6 +342,14 @@ export function AppExecution({ app, back, member, userId, revoke }: {
       busy={reading} requestError={inputError} onPick={readRepository} onCancel={closeInput} onDraft={browseDrafts} onDenied={denied} />}
     {pendingInput && draftScope && <DraftPicker drafts={drafts} multiple={pendingInput.multiple} busy={reading} error={inputError}
       close={closeInput} back={() => { setInputError(''); setDraftScope(undefined); }} pick={readDrafts} />}
+    {bulkDestination && <NativePicker label="Choose destination for all outputs" folderOnly initial={preferences.outputScope}
+      initialPath={preferences.destination} onCancel={() => setBulkDestination(false)} onPick={([folder], scope) => {
+        setOutputs(items => items.map(file => file.status === 'saved' ? file : {
+          ...file, destination: { scope, path: folder ? folder + '/' + file.name : file.name }, status: undefined,
+        }));
+        setPreferences(value => ({ ...value, outputScope: scope, destination: folder }));
+        setBulkDestination(false); setError('');
+      }} />}
     {destination && <NativePicker label="Choose draft destination" initial={destination.destination?.scope ?? preferences.outputScope}
       destination={destination.destination?.path ?? (preferences.destination ? preferences.destination + '/' + destination.name : destination.name)}
       onCancel={() => setOutputId(undefined)} onPick={([path], scope) => {
@@ -346,5 +357,6 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         setPreferences(value => ({ ...value, outputScope: scope, destination: parentOf(path) }));
         setOutputId(undefined); setError('');
       }} />}
+    {navigationGate}
   </div>;
 }
