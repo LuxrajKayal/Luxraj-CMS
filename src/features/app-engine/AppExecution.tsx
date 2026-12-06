@@ -374,7 +374,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         setBulkDestination(false); setError('');
       }} />}
     {destination && <NativePicker label="Choose draft destination" initial={destination.destination?.scope ?? preferences.outputScope}
-      destination={destination.destination?.path ?? (preferences.destination ? preferences.destination + '/' + destination.name : destination.name)}
+      destination={destination.destination?.path ?? (preferences.destination ? preferences.destination + '/' + (destination.path??destination.name) : (destination.path??destination.name))}
       onCancel={() => setOutputId(undefined)} onPick={([path], scope) => {
         setOutputs(items => items.map(file => file.id === destination.id ? { ...file, destination: { path, scope }, status: undefined } : file));
         setPreferences(value => ({ ...value, outputScope: scope, destination: parentOf(path) }));

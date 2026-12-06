@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, File, FileCode, Folder, FolderOpen, Grid2X2, List, X } from 'lucide-react';
-import type { UniversalDraft } from '../../../supabase/functions/_shared/universal-drafts';
+import type { MockR2Grant, UniversalDraft } from '../../../supabase/functions/_shared/universal-drafts';
 import { mockR2Bucket, mockR2Prefixes } from '../../../supabase/functions/_shared/universal-drafts';
 import { acceptsType, nativeRequest } from './native-client';
 import { workspaceError } from '../workspace/api';
@@ -17,6 +17,7 @@ type Row={key:string;name:string;target?:DraftTarget;next?:Location;file?:Univer
 export function UniversalDraftExplorer({member=false,appId,userId,label='Open Draft',multiple=true,folderOnly=false,accept='',assignment=false,
   onPick,onCancel,onTemplate,onLegacy,onDenied,busy=false,errorMessage,initialTab}:Props) {
   const [drafts,setDrafts]=useState<UniversalDraft[]>([]);
+  const [mockGrants,setMockGrants]=useState<MockR2Grant[]>([]);
   const [location,setLocation]=useState<Location>({tab:initialTab??(assignment?'all':'own')});
   const [history,setHistory]=useState<Location[]>([]),[forward,setForward]=useState<Location[]>([]);
   const [selected,setSelected]=useState<DraftTarget[]>([]),[search,setSearch]=useState(''),[view,setView]=useState<'list'|'grid'>('list');
@@ -35,6 +36,7 @@ export function UniversalDraftExplorer({member=false,appId,userId,label='Open Dr
     .finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();
   },[member,appId,version]);
   const tab=location.tab;
+  useEffect(()=>{if(tab!=='r2')return;const ctrl=new AbortController();setMockGrants([]);setError('');void nativeRequest({action:'native_mock_r2_access',member,appId},ctrl.signal).then(r=>{if(!ctrl.signal.aborted)setMockGrants(r.grants);}).catch(e=>{if(!ctrl.signal.aborted)setError(workspaceError(e));});return()=>ctrl.abort();},[tab,member,appId]);
   const scope=drafts.filter(d=>tab==='own'?d.ownerId===userId:tab==='shared'?d.ownerId!==userId:tab==='all'?!member:false);
   function navigate(next:Location,record=true) {
     if(locked)return;
@@ -92,7 +94,7 @@ export function UniversalDraftExplorer({member=false,appId,userId,label='Open Dr
     if(!multiple&&!folderOnly&&items.length!==1){setError('This application requests only one file.');return;}
     void onPick(items,[folder]);
   }
-  const tabs:Location['tab'][]=assignment?['all']:['own','shared',...(!member?['all' as const]:[]),'templates',...(!member?['r2' as const]:[])];
+  const tabs:Location['tab'][]=assignment?['all']:['own','shared',...(!member?['all' as const]:[]),'templates','r2'];
   const tabNames={own:'My Drafts',shared:'Shared Drafts',all:'All Drafts',templates:'System Templates',r2:'R2 (mock)'};
   return createPortal(<dialog className="website-explorer" ref={dialog} aria-label={label}>
     <header className="website-explorer-header"><FolderOpen size={22}/><div><h2>{label}</h2><small>CMS draft workspace</small></div><button type="button" aria-label="Close draft explorer" disabled={locked} onClick={onCancel}><X size={18}/></button></header>
@@ -110,7 +112,7 @@ export function UniversalDraftExplorer({member=false,appId,userId,label='Open Dr
       <section className="website-explorer-content" aria-label="Draft files and folders">
         {(errorMessage||error)&&<p role="alert">{errorMessage||error}</p>}
         {tab==='templates'?<><h3>Official system templates</h3><p>publishing.json · v1 · Read-only</p><button type="button" onClick={downloadPublishingTemplate}>Download template</button>{onTemplate&&acceptsType('publishing.json',accept,'application/json')&&<button type="button" disabled={locked} onClick={()=>void onTemplate(templateFile())}>Open publishing.json</button>}</>:
-        tab==='r2'?<><h3>Cloudflare R2 — Mock only</h3><p>No live connection. Mock paths cannot return live asset bytes.</p><strong>{mockR2Bucket}</strong><ul>{mockR2Prefixes.map(p=><li key={p}>{p}/</li>)}</ul></>:
+        tab==='r2'?<><h3>Cloudflare R2 — Mock only</h3><p>No live connection. Mock paths cannot return live asset bytes.</p><strong>{mockR2Bucket}</strong><ul>{(member?mockGrants.map(g=>g.path+(g.kind==='folder'?'/':'')):mockR2Prefixes.map(p=>p+'/')).map(p=><li key={p}>{p}</li>)}</ul>{member&&!mockGrants.length&&<p>No mock R2 access assigned to this application.</p>}</>:
         <>{loading?<p role="status">Loading drafts…</p>:!visible.length?<p>No matching drafts.</p>:null}
           <div className={'website-file-entries is-'+view}>
             {visible.map(r=><div key={r.key} className="universal-draft-row">

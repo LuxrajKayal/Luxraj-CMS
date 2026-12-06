@@ -2,7 +2,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
 import { positiveId } from '../github-connection/github.ts';
 import { decodeBytes, encodeBytes, filePath, sha256 } from '../_shared/file-bytes.ts';
 import { allowsNativePath, type NativeDraft, type NativeGrant, type NativeRequest, type NativeScope } from '../_shared/native-app-contracts.ts';
-import { isDraftId, validRelativePath, validDraftGrant, validMockR2Grant, type DraftGrant, type MockR2Grant, type UniversalDraft } from '../_shared/universal-drafts.ts';
+import { mockR2Bucket, mockR2Prefixes, isDraftId, validRelativePath, validDraftGrant, validMockR2Grant, type DraftGrant, type MockR2Grant, type UniversalDraft } from '../_shared/universal-drafts.ts';
 import type { FilePayload } from '../_shared/workspace-contracts.ts';
 import { validateFile } from './file-drafts.ts';
 import { isBranch, isCommit, WorkspaceError } from './git.ts';
@@ -231,6 +231,14 @@ export function createNativeApps(client: SupabaseClient) {
             [...path, item.name].join('/'), item.kind === 'folder'))) : result.entries };
         if (!result || !('contents' in result) || result.contents === null) throw new WorkspaceError('file_too_large', 422);
         return result;
+      }
+      case 'native_mock_r2_access': {
+        if(!member)return {grants:mockR2Prefixes.map(path=>({appId:appId??'',bucket:mockR2Bucket,path,kind:'folder'}))};
+        const rows=await allRows<{app_id:string;bucket:string;kind:MockR2Grant['kind'];path:string}>((first,last)=>
+          client.from('cms_native_mock_r2_grants').select('app_id,bucket,kind,path').eq('user_id',actor).eq('app_id',appId!)
+            .order('path').range(first,last));
+        await authorize();
+        return {grants:rows.map(g=>({appId:g.app_id,bucket:g.bucket,kind:g.kind,path:g.path}))};
       }
       case 'native_workspace_drafts': {
         type Row = { id:string; owner_id:string; owner_name:string; origin:UniversalDraft['origin']; name:string; path:string; folder_id:string|null; size_bytes:number; mime:string; digest:string; locked:boolean };

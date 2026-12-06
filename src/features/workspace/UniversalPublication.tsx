@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import type { CommitReceipt, ReviewFile, Repository } from '../../../supabase/functions/_shared/workspace-contracts';
+import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
-import { mockR2Bucket, publishingTemplateText, type UniversalDraft } from '../../../supabase/functions/_shared/universal-drafts';
+import { mockR2Bucket, publishingTemplateText, validDirectory, type UniversalDraft } from '../../../supabase/functions/_shared/universal-drafts';
 import { useAuth } from '../../core/auth/AuthProvider';
 import { UniversalDraftExplorer } from '../app-engine/UniversalDraftExplorer';
-import { downloadPublishingTemplate, draftKey, readUniversalDraft, type DraftTarget } from '../app-engine/draft-transport';
+import { downloadPublishingTemplate, draftKey, readUniversalDraft, targetKey, targetMatches, type DraftTarget } from '../app-engine/draft-transport';
 import { NativePicker } from '../app-engine/NativePicker';
 import { useUnsavedApp } from '../app-engine/PreviewChrome';
 import { nativeRequest, packFile } from '../app-engine/native-client';
@@ -33,6 +34,7 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
   const [rule,setRule]=useState(''),[ruleName,setRuleName]=useState(''),[anchor,setAnchor]=useState<UniversalDraft>();
   const [issues,setIssues]=useState<string[]>([]),[name,setName]=useState(''),[picker,setPicker]=useState<'sources'|'rule'>();
   const [destinationPicker,setDestinationPicker]=useState<Mapping>();
+  const [folderMap,setFolderMap]=useState({target:'',provider:'github' as Provider,repository:'',branch:'',bucket:mockR2Bucket,directory:'',preferred:''});
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const [prepared,setPrepared]=useState<Prepared[]|null>(null),[mockReady,setMockReady]=useState(false),[limit,setLimit]=useState(20);
   const [message,setMessage]=useState(''),[receipts,setReceipts]=useState<CommitReceipt[]>([]);
@@ -43,7 +45,7 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
   function setWorking(value:boolean){setBusy(value);onBusy?.(value);}
   function invalidate(){setPrepared(null);setMockReady(false);setError('');setNotice('');setRecovery('');}
   function update(key:string,patch:Partial<Mapping>){setRows(old=>old.map(r=>r.key===key?{...r,...patch}:r));invalidate();}
-  function apply(text:string,files=sources,selection=targets,ruleAnchor=anchor){
+  function apply(text:string,files:UniversalDraft[],selection:DraftTarget[],ruleAnchor:UniversalDraft|undefined){
     const result=resolvePublishing(text,files,selection,ruleAnchor);
     setMode(result.mode);setName(result.name);setRows(result.rows);setIssues(result.issues);invalidate();
   }
@@ -65,8 +67,20 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
   async function pickRule(files:UniversalDraft[]){
     setPicker(undefined);if(files.length!==1)return;
     setWorking(true);try{const d=files[0];const f=await readUniversalDraft(d,{});
-      const attached=sources.some(s=>draftKey(s)===draftKey(d));await loadRule(f,d.path,attached?d:undefined);
+      await loadRule(f,d.path,d);
     }catch(e){setError(workspaceError(e));}finally{setWorking(false);}
+  }
+  function mapFolder(){
+    const folder=targets.find(t=>targetKey(t)===folderMap.target&&t.kind==='folder');
+    const name=folderMap.preferred||folder?.path.split('/').at(-1)||'';
+    if(!folder||!filePath([name])||!validDirectory(folderMap.directory))return;
+    const assignments=sources.filter(d=>!ruleFile(d)&&targetMatches(folder,d)).map(d=>{
+      const suffix=d.path.slice(folder.path.length+1).split('/');
+      return {...emptyMapping(d),provider:folderMap.provider,repository:folderMap.repository,branch:folderMap.branch,bucket:folderMap.bucket,
+        directory:[folderMap.directory,name,...suffix.slice(0,-1)].filter(Boolean).join('/'),filename:suffix.at(-1)!};
+    });
+    const ids=new Set(assignments.map(r=>draftKey(r.source)));
+    setRows(old=>[...old.filter(r=>!ids.has(draftKey(r.source))),...assignments]);invalidate();
   }
   async function branchOptions(repo:Repository){
     if(branches[repo.id])return;try{const data=await nativeRequest({action:'native_branches',repositoryId:repo.id});setBranches(old=>({...old,[repo.id]:data.branches}));}catch(e){setError(workspaceError(e));}
@@ -82,6 +96,12 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
       const active=rows.filter(r=>r.included);
       // No live GitHub staging/committing or R2 object writes during mock validation.
       if(validation.mock){
+        for(const r of active)await readUniversalDraft(r.source,{});
+        for(const r of active.filter(r=>r.provider==='github')){
+          const repo=workspace.repositories.find(x=>x.name===r.repository)!;
+          const result=await nativeRequest({action:'native_branches',repositoryId:repo.id});
+          if(!result.branches.includes(r.branch))throw Error('branch_not_found');
+        }
         setMockReady(true);setNotice('Mock R2 plan resolved. Live publication is disabled for this entire plan. No files were uploaded or staged.');return;
       }
       const max=await workspaceRequest({action:'commit_limit'});setLimit(max.maximumFiles);
@@ -173,13 +193,22 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
       <div className="workspace-actions">
         <button type="button" disabled={busy} onClick={()=>setPicker('rule')}>Load saved publishing rule</button>
         <label>Import JSON <input type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void loadRule(f,f.name);e.currentTarget.value='';}}/></label>
-        <button type="button" disabled={busy} onClick={()=>{setRule(publishingTemplateText);setRuleName('Official template');setAnchor(undefined);}}>Load official template</button>
+        <button type="button" disabled={busy} onClick={()=>{setRule(publishingTemplateText);setRuleName('Official template');setAnchor(undefined);setIssues(['Apply the completed template before publication.']);invalidate();}}>Load official template</button>
         {rule&&<button type="button" disabled={busy} onClick={()=>{setRule('');setRuleName('');setAnchor(undefined);setIssues([]);invalidate();}}>Use manual assignments (discard rule errors)</button>}
       </div>
-      {rule&&<><label>Publishing rule · {ruleName}<textarea rows={12} value={rule} disabled={busy} onChange={e=>{setRule(e.target.value);setIssues(['Rule changed. Apply it before publication.']);invalidate();}}/></label><button type="button" disabled={busy} onClick={()=>apply(rule)}>Validate & apply rule</button></>}
+      {rule&&anchor&&<button type="button" disabled={busy} onClick={()=>{setAnchor(undefined);apply(rule,sources,targets,undefined);}}>Apply relative to selected draft folder</button>}
+      {rule&&<><label>Publishing rule · {ruleName}<textarea rows={12} value={rule} disabled={busy} onChange={e=>{setRule(e.target.value);setIssues(['Rule changed. Apply it before publication.']);invalidate();}}/></label><button type="button" disabled={busy} onClick={()=>apply(rule,sources,targets,anchor)}>Validate & apply rule</button></>}
       <label>Publication name <input value={name} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
       <label>Publication mode <select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as PublicationMode);invalidate();}}><option value="">Select mode</option><option value="repository">Repository</option><option value="r2">R2 (mock)</option><option value="combined">Combined (mock R2)</option></select></label>
       {!!issues.length&&<div role="alert"><strong>Unresolved publishing instructions</strong><ul>{issues.map((s,i)=><li key={i}>{s}</li>)}</ul><p>Correct the JSON and apply it again, or explicitly discard its errors and assign destinations manually.</p></div>}
+      {targets.some(t=>t.kind==='folder')&&<details><summary>Assign entire folder manually</summary>
+        <label>Source folder <select value={folderMap.target} onChange={e=>setFolderMap(v=>({...v,target:e.target.value}))}><option value="">Select folder</option>{targets.filter(t=>t.kind==='folder').map(t=><option key={targetKey(t)} value={targetKey(t)}>{t.path}</option>)}</select></label>
+        <label>Provider <select value={folderMap.provider} onChange={e=>setFolderMap(v=>({...v,provider:e.target.value as Provider}))}><option value="github">GitHub</option><option value="r2">R2 (mock)</option></select></label>
+        {folderMap.provider==='github'?<><label>Repository <select value={folderMap.repository} onChange={e=>setFolderMap(v=>({...v,repository:e.target.value,branch:''}))}><option value="">Choose repository</option>{workspace.repositories.map(r=><option key={r.id} value={r.name}>{r.name}</option>)}</select></label><label>Branch <input value={folderMap.branch} onChange={e=>setFolderMap(v=>({...v,branch:e.target.value}))}/></label></>:<p>Bucket: {mockR2Bucket} (mock)</p>}
+        <label>Destination directory <input value={folderMap.directory} onChange={e=>setFolderMap(v=>({...v,directory:e.target.value}))}/></label>
+        <label>Preferred folder name (blank preserves original) <input value={folderMap.preferred} onChange={e=>setFolderMap(v=>({...v,preferred:e.target.value}))}/></label>
+        <button type="button" disabled={busy||!folderMap.target||!validDirectory(folderMap.directory)||(!!folderMap.preferred&&!filePath([folderMap.preferred]))} onClick={mapFolder}>Apply folder destination</button>
+      </details>}
       {!!rows.length&&<div className="publication-table"><table><thead><tr><th>Include / Source</th><th>Destination</th><th>Path and name</th><th>Validation</th></tr></thead><tbody>
         {rows.map(r=>{const repo=workspace.repositories.find(x=>x.name===r.repository);return <tr key={r.key}>
           <td><label><input type="checkbox" checked={r.included} disabled={busy} onChange={e=>update(r.key,{included:e.target.checked})}/> {r.source.path}</label><small> · {r.source.ownerName}</small>
@@ -200,8 +229,8 @@ export function UniversalPublication({onBusy,onChanged}:{onBusy?(busy:boolean):v
     {tab==='review'&&<>
       {!prepared&&!mockReady&&<><p>Prepare a valid publication plan in Publishing Rules.</p><button type="button" disabled={busy||!validation.valid||!!issues.length} onClick={()=>void review()}>Validate & Review</button></>}
       {(prepared||mockReady)&&<><h3>{name||'Publication plan'}</h3>
-        <ul className="source-tree">{(prepared??rows.filter(r=>r.included)).map(r=><li key={r.key}>{r.source.path} → {providerLabel(r.provider)} · {r.provider==='github'?r.repository+' / '+r.branch:r.bucket} / {destinationPath(r)}
-          {'unchanged'in r?<small> · {r.unchanged?'Already identical':r.originalBlob?'Replacement':'New file'}</small>:<small> · Mock</small>}</li>)}</ul>
+        <ul className="source-tree">{(prepared??rows.filter(r=>r.included)).map(r=>{const reviewed=prepared?.find(p=>p.key===r.key);return <li key={r.key}>{r.source.path} → {providerLabel(r.provider)} · {r.provider==='github'?r.repository+' / '+r.branch:r.bucket} / {destinationPath(r)}
+          {reviewed?<small> · {reviewed.unchanged?'Already identical':reviewed.originalBlob?'Replacement':'New file'}</small>:<small> · Mock</small>}</li>;})}</ul>
         {mockReady?<p className="publication-mock">Mock validation only. Combined and R2 publication cannot write to live GitHub or R2 until R2 is connected.</p>:
           <><label>Commit message <textarea rows={2} maxLength={1000} value={message} disabled={busy} onChange={e=>setMessage(e.target.value)}/></label>
           <p>Confirm all shown replacements and additions. GitHub commits respect the saved maximum files per commit ({limit}) and byte limit. Different repositories or branches are separate commits.</p>

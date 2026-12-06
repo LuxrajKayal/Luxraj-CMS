@@ -50,7 +50,7 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   }
   function pick(input: HTMLInputElement) {
     if (!inputMode() || input.type !== 'file' || input.matches(':disabled') ||
-        (!appEngine && input.hasAttribute('webkitdirectory'))) return false;
+        (input.hasAttribute('webkitdirectory') && (typeof mode === 'string' || mode.input !== 'draft'))) return false;
     // A single active native picker, with cancellation if another input requests a file.
     pending.clear();
     const id = ++nextRequest;

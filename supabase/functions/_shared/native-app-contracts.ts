@@ -29,6 +29,7 @@ export type NativeCalls = {
   native_read: [Mode & NativeScope & { path: string; commit?: string }, FilePayload];
   native_drafts: [Mode & Partial<NativeScope>, { drafts: NativeDraft[] }];
   native_draft: [Mode & Partial<NativeScope> & { draft: NativeDraft }, FilePayload];
+  native_mock_r2_access: [Mode, { grants: MockR2Grant[] }];
   native_workspace_drafts: [Mode, { drafts: UniversalDraft[] }];
   native_workspace_draft: [Mode & { id: string; origin: DraftOrigin }, FilePayload];
   native_workspace_cleanup: [{ id:string; digest:string; destinations:(NativeScope & {path:string})[] }, {deleted:true}];
