@@ -1,9 +1,10 @@
 import type { MemberOutput, MemberRole } from './member-contracts.ts';
+import type { DraftGrant, DraftOrigin, DraftOutput, MockR2Grant, UniversalDraft } from './universal-drafts.ts';
 import type { Directory, FilePayload, Repository, Selection } from './workspace-contracts.ts';
 
 export type NativeScope = { repositoryId: number; branch: string };
 export type NativeGrant = NativeScope & { path: string; kind: 'file' | 'folder' };
-export type NativeAssignment = { appIds: string[]; access: NativeGrant[] };
+export type NativeAssignment = { appIds: string[]; access: NativeGrant[]; draftAccess?: DraftGrant[]; r2Access?: MockR2Grant[] };
 export type NativeMember = { id: string; name: string; role: MemberRole; avatar: string | null };
 export type NativeAsset = { name: string; kind: 'html' | 'css' | 'js' | 'icon'; mime: string; blob: string };
 export type NativeApp = NativeScope & { id: string; name: string; description: string; folder: string; revision: string; assets: NativeAsset[] };
@@ -28,6 +29,9 @@ export type NativeCalls = {
   native_read: [Mode & NativeScope & { path: string; commit?: string }, FilePayload];
   native_drafts: [Mode & Partial<NativeScope>, { drafts: NativeDraft[] }];
   native_draft: [Mode & Partial<NativeScope> & { draft: NativeDraft }, FilePayload];
+  native_workspace_drafts: [Mode, { drafts: UniversalDraft[] }];
+  native_workspace_draft: [Mode & { id: string; origin: DraftOrigin }, FilePayload];
+  native_workspace_save: [Mode & { file: DraftOutput }, { id: string }];
   native_member_save: [{ member: true; appId: string; file: MemberOutput }, { id: string }];
 };
 export type NativeRequest = { [A in keyof NativeCalls]: { action: A } & NativeCalls[A][0] }[keyof NativeCalls];
