@@ -249,6 +249,26 @@ export function createNativeApps(client: SupabaseClient) {
         await authorize();
         return draft;
       }
+      case 'native_workspace_cleanup': {
+        adminOnly();
+        if(!isDraftId(body.id)||typeof body.digest!=='string'||!/^[a-f0-9]{64}$/.test(body.digest)||
+          !Array.isArray(body.destinations)||!body.destinations.length||body.destinations.length>500)throw invalidNative();
+        const row=value(await client.from('cms_admin_work_drafts').select('id,digest,size_bytes').eq('id',body.id).eq('user_id',actor).maybeSingle());
+        if(!row||row.digest!==body.digest)throw missing();
+        for(const dest of body.destinations){
+          const scope=scopeOf(dest),path=segments(dest.path);
+          if(!path.length)throw invalidNative();
+          const {repo,git,remote}=await repoFor(scope.repositoryId);
+          const head=await git.requireBranch(repo,scope.branch);
+          const actual=await git.fileTarget(repo,scope.branch,path,head,true);
+          if(!actual.original||actual.original.sha256!==row.digest||actual.original.size!==row.size_bytes)throw new WorkspaceError('file_integrity',409);
+          await remote.checkConnection();
+        }
+        await authorize();
+        const removed=value(await client.from('cms_admin_work_drafts').delete().eq('user_id',actor).eq('id',body.id).eq('digest',body.digest).select('id').maybeSingle());
+        if(!removed)throw missing();
+        return {deleted:true};
+      }
       case 'native_workspace_save': {
         const f=body.file;
         if (!f || !isDraftId(f.id) || !filePath([f.name]) || !validRelativePath(f.path) ||

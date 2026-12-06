@@ -5,6 +5,7 @@ import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { workspaceError, workspaceRequest } from './api';
 import { BranchPicker, useWorkspace } from './WorkspaceLayout';
 import { useEditBuffers } from './EditBuffers';
+import { UniversalPublication } from './UniversalPublication';
 import { CommitControls } from './CommitControls';
 
 const MonacoDiff = lazy(() => import('./MonacoViews').then(module => ({ default: module.MonacoDiff })));
@@ -159,15 +160,18 @@ function Review({ repositoryId, branch }: Scope) {
 export function SourceControlPage() {
   const { workspace: { selection, repositories }, saving, refresh } = useWorkspace();
   const repo = repositories.find(repository => repository.id === selection?.repositoryId);
+  const [publishing,setPublishing]=useState(false);
+  const [publicationVersion,setPublicationVersion]=useState(0);
   return (
     <div className="module-stack">
       <ModuleTopbar title="Source Control">
         {repo && <span>{repo.name}</span>}
-        <BranchPicker />
-        <button type="button" onClick={refresh} disabled={saving}>Refresh workspace</button>
+        {!publishing&&<BranchPicker />}
+        <button type="button" onClick={refresh} disabled={saving||publishing}>Refresh workspace</button>
       </ModuleTopbar>
+      <UniversalPublication onBusy={setPublishing} onChanged={()=>setPublicationVersion(v=>v+1)}/>
       {!repo && <p className="module-body"><Link to="/repositories">Select a repository</Link> to review its changes.</p>}
-      {selection?.branch && !saving && <Review key={JSON.stringify([selection.repositoryId, selection.branch])}
+      {selection?.branch && !saving && !publishing && <Review key={JSON.stringify([selection.repositoryId, selection.branch,publicationVersion])}
         repositoryId={selection.repositoryId} branch={selection.branch} />}
     </div>
   );

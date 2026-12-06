@@ -26,7 +26,7 @@ export async function checkedDrafts({ changes, fileDrafts, scope, repository, gi
       const detail = { size: binary.file_size, sha256: binary.file_digest, originalBlob: binary.original_blob };
       if (file.file && (file.file.size !== detail.size || file.file.sha256 !== detail.sha256 ||
           file.file.originalBlob !== detail.originalBlob)) throw new WorkspaceError('file_integrity', 409);
-      const remote = await git.fileTarget(repository, scope.branch, file.path.split('/'), head);
+      const remote = await git.fileTarget(repository, scope.branch, file.path.split('/'), head, false, true);
       if (remote.blob !== binary.original_blob) throw new WorkspaceError('commit_file_conflict', 409, { path: file.path });
       const data = await fileDrafts.loadBytes(binary);
       if (data.contents === null || data.sha256 !== detail.sha256 || data.size !== detail.size) {

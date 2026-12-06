@@ -129,9 +129,9 @@ export type WorkspaceRequest =
   | { action: 'select'; repositoryId: number; branch?: string }
   | { action: 'tree'; repositoryId: number; branch: string; path: string[]; commit?: string }
   | { action: 'file_manager_tree'; repositoryId: number; branch: string; path: string[]; includeExecutables?: boolean }
-  | { action: 'file_inspect'; repositoryId: number; branch: string; path: string[]; commit: string }
+  | { action: 'file_inspect'; repositoryId: number; branch: string; path: string[]; commit: string; createFolders?: boolean }
   | { action: 'file_save' | 'profile_picture_stage'; repositoryId: number; branch: string; path: string[]; commit: string;
-      originalBlob: string | null; contents: string; size: number; sha256: string; mime: string; origin?: 'website_control' | 'member_submission'; submissionId?: string; submissionFileId?: string }
+      originalBlob: string | null; contents: string; size: number; sha256: string; mime: string; createFolders?: boolean; origin?: 'website_control' | 'member_submission'; submissionId?: string; submissionFileId?: string }
   | { action: 'file_drafts'; repositoryId: number; branch: string }
   | { action: 'file_comparison'; repositoryId: number; branch: string; path: string[]; revision: string }
   | { action: 'profile_picture_location' }

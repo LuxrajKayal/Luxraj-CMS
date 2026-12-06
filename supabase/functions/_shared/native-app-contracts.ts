@@ -31,6 +31,7 @@ export type NativeCalls = {
   native_draft: [Mode & Partial<NativeScope> & { draft: NativeDraft }, FilePayload];
   native_workspace_drafts: [Mode, { drafts: UniversalDraft[] }];
   native_workspace_draft: [Mode & { id: string; origin: DraftOrigin }, FilePayload];
+  native_workspace_cleanup: [{ id:string; digest:string; destinations:(NativeScope & {path:string})[] }, {deleted:true}];
   native_workspace_save: [Mode & { file: DraftOutput }, { id: string }];
   native_member_save: [{ member: true; appId: string; file: MemberOutput }, { id: string }];
 };
