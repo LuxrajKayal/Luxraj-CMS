@@ -59,7 +59,9 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     return true;
   }
   function capture(anchor: HTMLAnchorElement) {
-    if (!outputMode() || !anchor.hasAttribute('download')) return false;
+    // App Engine downloads are always captured; legacy Website Controls local mode stays native.
+    const local = appEngine && !outputMode();
+    if ((!local && !outputMode()) || !anchor.hasAttribute('download')) return false;
     const url = anchor.href;
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return false;
     const name = anchor.download || 'download';
@@ -70,8 +72,8 @@ function bootstrap(nonce: string, mode: SandboxMode) {
         if (!response.ok) throw new Error('Cannot read the generated download.');
         return response.blob();
       });
-    void read.then(blob => send({ type: 'download', output: { name, data: blob } }))
-      .catch(() => send({ type: 'bridge-error', message: 'Could not capture the generated download. Try again or use Local Mode.' }));
+    void read.then(blob => send({ type: local ? 'local-download' : 'download', output: { name, data: blob } }))
+      .catch(() => send({ type: 'bridge-error', message: appEngine ? 'Could not capture the generated download. Try again.' : 'Could not capture the generated download. Try again or use Local Mode.' }));
     return true;
   }
 

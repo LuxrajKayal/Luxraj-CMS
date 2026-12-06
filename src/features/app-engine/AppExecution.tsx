@@ -17,6 +17,29 @@ const deniedAccess = (failure: unknown) => failure instanceof Error && ['assignm
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
 const bufferKey = (repositoryId: number, branch: string, path: string) => JSON.stringify([repositoryId, branch, path]);
 
+// Re-create the Blob URL in the CMS origin, never navigate to a URL supplied by the frame.
+function downloadLocal(output: unknown) {
+  if (!output || typeof output !== 'object') throw new Error('Invalid local download.');
+  const { name, data } = output as { name?: unknown; data?: unknown };
+  if (typeof name !== 'string' || !filePath([name]) || !(data instanceof Blob)) {
+    throw new Error('Local downloads require a valid filename and file contents.');
+  }
+  const url = URL.createObjectURL(data);
+  const anchor = document.createElement('a');
+  try {
+    anchor.href = url;
+    anchor.download = name;
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    // Give the browser time to consume the URL, including an asynchronous download prompt.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+  return name;
+}
+
 function DraftPicker({ drafts, multiple, busy, error, pick, back, close }: {
   drafts: NativeDraft[]; multiple: boolean; busy: boolean; error: string;
   pick(drafts: NativeDraft[]): void; back(): void; close(): void;
@@ -97,6 +120,8 @@ export function AppExecution({ app, back, member, userId, revoke }: {
     const { signal } = request;
     active.current = signal;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    // Bound a runaway application's download requests; the browser retains its own permissions.
+    const recentDownloads: number[] = [];
     void nativeRequest({ action: 'native_open', appId: app.id, member }, signal).then(bundle => {
       if (signal.aborted || !frame.current) return;
       const source = prepareAppDocument(bundle);
@@ -116,6 +141,18 @@ export function AppExecution({ app, back, member, userId, revoke }: {
         }
         if (data.type === 'pick' && modes().input === 'repository') {
           const next = { id: 0, multiple: true, accept: '' }; pending.current = next; setPendingInput(next); setDraftScope(undefined); setInputError(''); return;
+        }
+        if (data.type === 'local-download') {
+          if (modes().output !== 'local') { log('Local download cancelled because output mode changed.'); return; }
+          try {
+            const now = Date.now();
+            while (recentDownloads.length && now - recentDownloads[0] >= 60_000) recentDownloads.shift();
+            if (recentDownloads.length >= 100) throw new Error('Local download safety limit reached (100 requests per minute). Try again shortly.');
+            const name = downloadLocal(data.output);
+            recentDownloads.push(now);
+            setError(''); log('Local download requested: ' + name);
+          } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); log(message); }
+          return;
         }
         if (modes().output !== 'draft' || (data.type !== 'download' && data.type !== 'outputs')) return;
         try {

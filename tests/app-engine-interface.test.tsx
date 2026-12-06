@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
@@ -196,4 +196,47 @@ test('package preparation preserves monolithic HTML and resolves separate CSS an
   expect(prepared).toContain('href="data:text/css;charset=utf-8;base64,' + css.contents + '"');
   expect(prepared).toContain('src="data:text/javascript;charset=utf-8;base64,' + js.contents + '" defer');
   expect(prepared).toContain('onclick="go()"');
+});
+
+
+test('routes local output through parent-origin Blob URLs without creating drafts or changing the frame', async () => {
+  open('/app-engine/run/writer');
+  const frame = await screen.findByTitle('Writer');
+  await waitFor(() => expect(bridge.receive).toBeDefined());
+  const urls = vi.fn((_blob: Blob) => 'blob:https://cms.luxraj.com/' + crypto.randomUUID());
+  const revokeUrl = vi.fn();
+  const downloads: { name: string; url: string; connected: boolean; parentDocument: boolean }[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ name: this.download, url: this.href, connected: this.isConnected, parentDocument: this.ownerDocument === document });
+  });
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = urls;
+    static revokeObjectURL = revokeUrl;
+  });
+  try {
+    const blobs = [new Blob(['alpha'], { type: 'text/plain' }), new Blob([new Uint8Array([0, 128, 255])], { type: 'application/octet-stream' }),
+      new Blob(['{"ok":true}'], { type: 'application/json' }), new Blob(['a,b'], { type: 'text/csv' }), new Blob(['omega'], { type: 'text/plain' })];
+    act(() => blobs.forEach((blob, i) => bridge.receive!({ type: 'local-download', output: { name: 'file-' + i + '.txt', data: blob } })));
+    expect(urls.mock.calls.map(([blob]) => blob)).toEqual(blobs);
+    expect(downloads.map(item => item.name)).toEqual(['file-0.txt', 'file-1.txt', 'file-2.txt', 'file-3.txt', 'file-4.txt']);
+    expect(downloads.every(item => item.connected && item.parentDocument && item.url.startsWith('blob:https://cms.luxraj.com/'))).toBe(true);
+    expect(document.querySelector('a[download]')).toBeNull();
+    expect(revokeUrl).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Generated outputs' })).toBeNull();
+    expect(workspace).not.toHaveBeenCalled();
+    expect(request.mock.calls.some(([body]) => body.action === 'native_member_save')).toBe(false);
+    act(() => bridge.receive!({ type: 'local-download', output: { name: '../unsafe.txt', data: blobs[0] } }));
+    expect(screen.getByRole('alert').textContent).toContain('valid filename');
+    expect(click).toHaveBeenCalledTimes(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand file controls' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Save as Draft' }));
+    act(() => bridge.receive!({ type: 'local-download', output: { name: 'stale.txt', data: blobs[0] } }));
+    expect(click).toHaveBeenCalledTimes(5);
+    act(() => bridge.receive!({ type: 'download', output: { name: 'draft.txt', data: blobs[0] } }));
+    expect(await screen.findByText('draft.txt')).toBeTruthy();
+    expect(click).toHaveBeenCalledTimes(5);
+    expect(screen.getByTitle('Writer')).toBe(frame);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
