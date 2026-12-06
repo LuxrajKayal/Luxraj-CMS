@@ -8,7 +8,7 @@ import type { FileScope } from '../file-manager/FileDestination';
 import { useEditBuffers } from '../workspace/EditBuffers';
 import { memberRequest, workspaceError, workspaceRequest } from '../workspace/api';
 import { memberFile, memberOutput } from '../people/memberFiles';
-import { controlDocument, downloadDestination, outputBatch, type ExecutionMode, type NativeFileRequest, type GeneratedOutput } from './bridge';
+import { connectSandbox, downloadDestination, outputBatch, type ExecutionMode, type NativeFileRequest, type GeneratedOutput } from './bridge';
 import { RepositoryFilePicker } from './RepositoryFilePicker';
 
 type Output = GeneratedOutput & { id: string; status?: 'saved' | string };
@@ -36,7 +36,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
-  const port = useRef<MessagePort>(undefined);
+  const port = useRef<ReturnType<typeof connectSandbox>>(undefined);
   const request = useRef<AbortController>(undefined);
   const currentFiles = useRef(files);
   currentFiles.current = files;
@@ -47,20 +47,16 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
 
   useLayoutEffect(() => {
     const iframe = frame.current!;
-    const nonce = crypto.randomUUID();
     const operations = new AbortController();
     request.current = operations;
-    function attach(event: MessageEvent) {
-      if (event.origin !== 'null' || event.source !== iframe.contentWindow ||
-          event.data?.type !== 'luxraj:ready' || event.data.nonce !== nonce || port.current) return;
-      const channel = new MessageChannel();
-      port.current = channel.port1;
-      channel.port1.onmessage = ({ data }) => {
+    port.current = connectSandbox(iframe, source, modeRef.current, message => {
+        if (!message || typeof message !== 'object') return;
+        const data = message as { type?: string; mode?: ExecutionMode; id?: number; multiple?: boolean; accept?: string; message?: unknown; output?: unknown; outputs?: unknown };
         if (data?.type === 'mode-ready' && data.mode === modeRef.current) { setSwitching(false); return; }
         if (modeRef.current !== 'internal') return;
         if (data?.type === 'pick') { if (!nativeRequestRef.current) { setDestinationId(null); setPick(true); } }
         if (data?.type === 'native-pick' && Number.isSafeInteger(data.id) && typeof data.multiple === 'boolean') {
-          const next = { id: data.id, multiple: data.multiple, accept: typeof data.accept === 'string' ? data.accept : '' };
+          const next = { id: data.id!, multiple: data.multiple, accept: typeof data.accept === 'string' ? data.accept : '' };
           nativeRequestRef.current = next;
           setNativeRequest(next);
           setPick(false);
@@ -82,25 +78,18 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : 'The application sent invalid output.');
         }
-      };
-      event.source!.postMessage({ type: 'luxraj:attach', nonce }, { targetOrigin: '*', transfer: [channel.port2] });
-      channel.port1.postMessage({ type: 'files', files: modeRef.current === 'internal' ? currentFiles.current : [] });
-      setConnected(true);
-    }
-    window.addEventListener('message', attach);
-    iframe.srcdoc = controlDocument(source, nonce, modeRef.current);
+    }, () => setConnected(true), () => modeRef.current === 'internal' ? currentFiles.current : []);
     return () => {
       operations.abort();
       port.current?.close();
       port.current = undefined;
-      window.removeEventListener('message', attach);
     };
   }, [control.destinations, source]);
 
-  useEffect(() => { port.current?.postMessage({ type: 'files', files: mode === 'internal' ? files : [] }); }, [files, mode]);
+  useEffect(() => { port.current?.send({ type: 'files', files: mode === 'internal' ? files : [] }); }, [files, mode]);
 
   function cancelNative() {
-    if (nativeRequestRef.current) port.current?.postMessage({ type: 'native-cancel', id: nativeRequestRef.current.id });
+    if (nativeRequestRef.current) port.current?.send({ type: 'native-cancel', id: nativeRequestRef.current.id });
     nativeRequestRef.current = null;
     setNativeRequest(null);
   }
@@ -114,7 +103,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
     modeRef.current = next;
     setSwitching(true);
     setMode(next);
-    port.current?.postMessage({ type: 'mode', mode: next });
+    port.current?.send({ type: 'mode', mode: next });
   }
 
   async function deliverNative(paths: string[]) {
@@ -131,7 +120,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       }
       if (signal?.aborted || nativeRequestRef.current !== active || modeRef.current !== 'internal') return;
       repositoryInputs.current = [...new Set([...repositoryInputs.current, ...paths])];
-      port.current?.postMessage({ type: 'native-files', id: active.id, files: selected });
+      port.current?.send({ type: 'native-files', id: active.id, files: selected });
       nativeRequestRef.current = null;
       setNativeRequest(null);
       } catch (failure) {
@@ -194,7 +183,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       const file = await memberFile(result.file);
       if (signal?.aborted || modeRef.current !== 'internal' || nativeRequestRef.current !== active) return;
       if (active) {
-        port.current?.postMessage({ type: 'native-files', id: active.id, files: [file] });
+        port.current?.send({ type: 'native-files', id: active.id, files: [file] });
         nativeRequestRef.current = null;
         setNativeRequest(null);
       } else setFiles(current => [...current, file]);
@@ -267,7 +256,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           const selected = Array.from(event.target.files ?? []);
           const active = !scope && nativeRequestRef.current;
           if (selected.length && active) {
-            port.current?.postMessage({ type: 'native-files', id: active.id, files: selected });
+            port.current?.send({ type: 'native-files', id: active.id, files: selected });
             nativeRequestRef.current = null;
             setNativeRequest(null);
           } else if (selected.length) setFiles(current => [...current, ...selected]);

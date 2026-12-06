@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { NativeApp, NativeDraft, NativeScope } from '../../../supabase/functions/_shared/native-app-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
-import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
 import { useEditBuffers } from '../workspace/EditBuffers';
 import { workspaceError, workspaceRequest } from '../workspace/api';
 import { AppTopbar, useUnsavedApp } from './PreviewChrome';
 import { NativePicker } from './NativePicker';
 import { acceptsType, appLogs, appendAppLog, nativeRequest, packFile, preferenceKey, readPreference, unpackFile,
   writePreference, type AppPreferences } from './native-client';
-import { startNativeApp } from './native-runtime';
+import { connectSandbox, outputBatch, type NativeFileRequest, type SandboxModes } from '../website-controls/bridge';
+import { prepareAppDocument } from './app-package';
 
 type Destination = { scope: NativeScope; path: string };
 type Output = { id: string; name: string; blob: Blob; destination?: Destination; status?: string };
@@ -59,7 +59,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   currentBuffers.current = buffers;
   const prefsKey = preferenceKey(userId, app.id);
   const [preferences, setPreferences] = useState(() => readPreference<AppPreferences>(prefsKey, {}));
-  const [pendingInput, setPendingInput] = useState<HTMLInputElement>();
+  const [pendingInput, setPendingInput] = useState<NativeFileRequest>();
   const [draftScope, setDraftScope] = useState<{ scope?: NativeScope }>();
   const [drafts, setDrafts] = useState<NativeDraft[]>([]);
   const [outputId, setOutputId] = useState<string>();
@@ -69,11 +69,13 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   const [inputError, setInputError] = useState('');
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [capturing, setCapturing] = useState(0);
   const [loading, setLoading] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState(() => appLogs(userId, app.id));
-  const anchor = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const session = useRef<ReturnType<typeof connectSandbox>>(undefined);
+  const pending = useRef<NativeFileRequest | undefined>(undefined);
+  const modes = (): SandboxModes => ({ input: current.current.input ?? 'local', output: current.current.output ?? 'local' });
   const active = useRef<AbortSignal>(null);
   const denied = useCallback(() => revoke(app.id), [app.id, revoke]);
   const current = useRef(preferences);
@@ -87,67 +89,76 @@ export function AppExecution({ app, back, member, userId, revoke }: {
   const mode = { member, appId: app.id };
   const destination = outputs.find(file => file.id === outputId);
   const captured = outputs.filter(item => item.status !== 'saved');
-  useUnsavedApp(dirty || captured.length > 0 || capturing > 0 || saving, 'Leave this app and discard unsaved output?');
+  useUnsavedApp(dirty || captured.length > 0 || saving, 'Leave this app and discard unsaved output?');
   useEffect(() => { writePreference(prefsKey, preferences); }, [preferences, prefsKey]);
 
   useEffect(() => {
     const request = new AbortController();
     const { signal } = request;
     active.current = signal;
-    let runtime: ReturnType<typeof startNativeApp> | undefined;
-    void nativeRequest({ action: 'native_open', appId: app.id, member }, signal).then(async bundle => {
-      if (signal.aborted || !anchor.current) return;
-      const host = document.createElement('div');
-      host.className = 'app-engine-native-host';
-      anchor.current.append(host);
-      runtime = startNativeApp(host, bundle, {
-        storageKey: userId,
-        open(element) {
-          if (current.current.input !== 'repository') return false;
-          setPendingInput(element); setInputError(''); return true;
-        },
-        capture(read, name) {
-          if (current.current.output !== 'draft') return false;
-          setCapturing(count => count + 1);
-          void read().then(blob => {
-            if (signal.aborted) return;
-            if (!filePath([name]) || blob.size > maxFileBytes) throw new Error('invalid_file_upload');
-            setOutputs(items => [...items, { id: crypto.randomUUID(), blob, name }]);
-            setStatus(''); setError('');
-            log('Generated output ready to save as a draft.');
-          }).catch(failure => {
-            if (!signal.aborted) { setError(workspaceError(failure)); log('Could not capture output.'); }
-          }).finally(() => { if (!signal.aborted) setCapturing(count => count - 1); });
-          return true;
-        },
-        dirty: setDirty,
-        log,
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    void nativeRequest({ action: 'native_open', appId: app.id, member }, signal).then(bundle => {
+      if (signal.aborted || !frame.current) return;
+      const source = prepareAppDocument(bundle);
+      timeout = setTimeout(() => {
+        if (!signal.aborted) { setError('Application communication did not initialize.'); setLoading(false); }
+      }, 15_000);
+      session.current = connectSandbox(frame.current, source, modes(), message => {
+        if (signal.aborted || !message || typeof message !== 'object') return;
+        const data = message as Record<string, unknown>;
+        if (data.type === 'app-loaded') { log('Application loaded.'); return; }
+        if (data.type === 'app-log' && typeof data.message === 'string') { log(data.message); return; }
+        if (data.type === 'app-dirty' && typeof data.value === 'boolean') { setDirty(data.value); return; }
+        if (data.type === 'bridge-error') { setError(String(data.message)); log(String(data.message)); return; }
+        if (data.type === 'native-pick' && modes().input === 'repository' && Number.isSafeInteger(data.id) && typeof data.multiple === 'boolean') {
+          const next = { id: data.id as number, multiple: data.multiple, accept: typeof data.accept === 'string' ? data.accept : '' };
+          pending.current = next; setPendingInput(next); setDraftScope(undefined); setInputError(''); return;
+        }
+        if (data.type === 'pick' && modes().input === 'repository') {
+          const next = { id: 0, multiple: true, accept: '' }; pending.current = next; setPendingInput(next); setDraftScope(undefined); setInputError(''); return;
+        }
+        if (modes().output !== 'draft' || (data.type !== 'download' && data.type !== 'outputs')) return;
+        try {
+          const batch = outputBatch(data.type === 'download' ? [data.output] : data.outputs, []);
+          setOutputs(items => [...items, ...batch.map(item => ({ id: crypto.randomUUID(), name: item.name, blob: item.blob }))]);
+          setStatus(''); setError(''); log('Generated output ready to save as a draft.');
+        } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); log(message); }
+      }, () => {
+        clearTimeout(timeout); setLoading(false); setError(''); session.current?.send({ type: 'modes', ...modes() }); log('Application connected.');
       });
-      await runtime.initialize();
     }).catch(failure => {
       if (signal.aborted) return;
       if (member && deniedAccess(failure)) { onDenied.current(); return; }
-      runtime?.dispose(); runtime = undefined;
-      setError(workspaceError(failure)); log('Application startup failed.');
-    }).finally(() => { if (!signal.aborted) setLoading(false); });
-    return () => { request.abort(); runtime?.dispose(); };
-    // A scope or metadata change must not replace an already running document.
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(message); log('Application startup failed: ' + message); setLoading(false);
+    });
+    return () => {
+      request.abort(); clearTimeout(timeout); session.current?.close(); session.current = undefined; pending.current = undefined;
+      appendAppLog(userId, app.id, 'Application closed.');
+    };
   }, [app.id, log, member]);
 
-  function closeInput() { setPendingInput(undefined); setDraftScope(undefined); setInputError(''); }
+  useEffect(() => {
+    session.current?.send({ type: 'modes', input, output });
+    if (input === 'local' && pending.current) closeInput();
+  }, [input, output]);
+
+  function closeInput() {
+    if (pending.current) session.current?.send({ type: 'native-cancel', id: pending.current.id });
+    pending.current = undefined; setPendingInput(undefined); setDraftScope(undefined); setInputError('');
+  }
   async function deliver(read: (signal: AbortSignal) => Promise<File[]>, scope?: NativeScope, paths?: string[]) {
     const signal = active.current;
-    if (!signal || signal.aborted || !pendingInput || reading) return;
+    const request = pending.current;
+    if (!signal || signal.aborted || !request || reading) return;
     setReading(true); setError(''); setInputError('');
     try {
       const files = await read(signal);
-      if (signal.aborted) return;
-      if (!pendingInput.multiple && files.length !== 1) throw new Error('Select one file.');
-      const transfer = new DataTransfer();
-      files.forEach(file => transfer.items.add(file));
-      pendingInput.files = transfer.files;
-      pendingInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      pendingInput.dispatchEvent(new Event('change', { bubbles: true }));
+      if (signal.aborted || pending.current !== request || modes().input !== 'repository') return;
+      if (!request.multiple && files.length !== 1) throw new Error('Select one file.');
+      if (request.id === 0) session.current?.send({ type: 'files', files });
+      else session.current?.send({ type: 'native-files', id: request.id, files });
+      pending.current = undefined;
       if (scope && paths) setPreferences(value => ({ ...value, scope, paths, folder: parentOf(paths.at(-1) ?? '') }));
       log('Opened ' + files.length + (files.length === 1 ? ' file.' : ' files.'));
       closeInput();
@@ -242,7 +253,7 @@ export function AppExecution({ app, back, member, userId, revoke }: {
     <AppTopbar title={'Execute App · ' + app.name} back={back} />
     <div className={'app-engine-run-area' + (expanded ? ' is-expanded' : '')}>
       <div className="app-engine-viewport">
-        <div className="app-engine-native" ref={anchor} />
+        <div className="app-engine-native"><iframe ref={frame} title={app.name} referrerPolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads" /></div>
         {loading && <p className="app-engine-body" role="status">Loading application…</p>}
         {status && <p className="app-engine-status" role="status">{status}</p>}
         {error && <p role="alert" className="app-engine-error">{error}</p>}

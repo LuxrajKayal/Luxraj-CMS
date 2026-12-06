@@ -139,3 +139,6 @@
   .app-engine-run-area.is-expanded { grid-template-columns: minmax(0, 1fr) 2.75rem; }
   .app-engine-run-area.is-expanded .app-engine-file-controls { position: absolute; inset: .55rem .55rem .55rem auto; width: min(15rem, 100%); z-index: 1; box-shadow: 0 4px 14px #18334f33; }
 }
+
+.app-engine-native { display: flex; flex-direction: column; }
+.app-engine-native > iframe { display: block; flex: 1; width: 100%; min-height: 16rem; border: 0; background: white; }

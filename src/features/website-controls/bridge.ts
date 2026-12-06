@@ -2,12 +2,17 @@ import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
 
 export type ExecutionMode = 'internal' | 'local';
+export type SandboxModes = { input: 'local' | 'repository'; output: 'local' | 'draft' };
+export type SandboxMode = ExecutionMode | SandboxModes;
 export type NativeFileRequest = { id: number; multiple: boolean; accept: string };
 
 export type GeneratedOutput = { name: string; blob: Blob; destination: string };
 
 // Runs inside the opaque-origin document. Keep this function independent of the CMS bundle.
-function bootstrap(nonce: string, mode: ExecutionMode) {
+function bootstrap(nonce: string, mode: SandboxMode) {
+  const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input === 'repository';
+  const outputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.output === 'draft';
+  const appEngine = typeof mode !== 'string';
   let nextRequest = 0;
   const pending = new Map<number, HTMLInputElement>();
   const blobUrls = new Map<string, Blob>();
@@ -33,10 +38,18 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
   };
 
   function send(message: unknown) {
-    void ready.then(() => { if (mode === 'internal') port.postMessage(message); });
+    void ready.then(() => {
+      if (appEngine || mode === 'internal') port.postMessage(message);
+    });
+  }
+  if (appEngine) {
+    const report = (message: string) => send({ type: 'app-log', message: message.slice(0, 2000) });
+    window.addEventListener('error', event => { if (event instanceof ErrorEvent) report(event.message); });
+    window.addEventListener('unhandledrejection', event => report(String(event.reason)));
+    window.addEventListener('load', () => send({ type: 'app-loaded' }), { once: true });
   }
   function pick(input: HTMLInputElement) {
-    if (mode !== 'internal' || input.type !== 'file' || input.matches(':disabled') ||
+    if (!inputMode() || input.type !== 'file' || input.matches(':disabled') ||
         input.hasAttribute('webkitdirectory')) return false;
     // A single active native picker, with cancellation if another input requests a file.
     pending.clear();
@@ -46,7 +59,7 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
     return true;
   }
   function capture(anchor: HTMLAnchorElement) {
-    if (mode !== 'internal' || !anchor.hasAttribute('download')) return false;
+    if (!outputMode() || !anchor.hasAttribute('download')) return false;
     const url = anchor.href;
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return false;
     const name = anchor.download || 'download';
@@ -84,18 +97,20 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
 
   Object.defineProperty(window, 'LuxrajCMS', { value: Object.freeze({
     ready,
-    async getFiles() { await ready; return mode === 'internal' ? [...files] : []; },
+    async getFiles() { await ready; return inputMode() ? [...files] : []; },
     onFiles(listener: (current: File[]) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     async requestRepositoryFiles() {
       await ready;
-      if (mode === 'internal') port.postMessage({ type: 'pick' });
+      if (inputMode()) port.postMessage({ type: 'pick' });
     },
+    setDirty(value: boolean) { if (appEngine) send({ type: 'app-dirty', value: !!value }); },
+    log(message: unknown) { if (appEngine) send({ type: 'app-log', message: String(message).slice(0, 2000) }); },
     async emitOutputs(outputs: unknown[]) {
       await ready;
-      if (mode !== 'internal') throw new Error('Switch to Internal Mode to send files to the CMS.');
+      if (!outputMode()) throw new Error('Select draft output to send files to the CMS.');
       port.postMessage({ type: 'outputs', outputs });
     },
   }) });
@@ -105,7 +120,7 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
     port = event.ports[0];
     port.onmessage = event => {
       const message = event.data;
-      if (message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
+      if (!appEngine && message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
         mode = message.mode;
         pending.clear();
         if (mode === 'local') files = [];
@@ -113,11 +128,18 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
         port.postMessage({ type: 'mode-ready', mode });
         return;
       }
+      if (appEngine && message?.type === 'modes' && ['local', 'repository'].includes(message.input) && ['local', 'draft'].includes(message.output)) {
+        const oldInput = inputMode();
+        mode = { input: message.input, output: message.output };
+        if (oldInput && !inputMode()) { pending.clear(); files = []; for (const listener of listeners) listener([]); }
+        port.postMessage({ type: 'modes-ready', input: message.input, output: message.output });
+        return;
+      }
       if (message?.type === 'native-files') {
         const input = pending.get(message.id);
         if (!input) return;
         pending.delete(message.id);
-        if (mode !== 'internal' || !Array.isArray(message.files)) return;
+        if (!inputMode() || !Array.isArray(message.files)) return;
         try {
           const transfer = new DataTransfer();
           for (const file of message.files) transfer.items.add(file);
@@ -131,7 +153,7 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
       }
       if (message?.type === 'native-cancel') { pending.delete(message.id); return; }
       if (message?.type !== 'files' || !Array.isArray(message.files)) return;
-      files = mode === 'internal' ? message.files : [];
+      files = inputMode() ? message.files : [];
       connected();
       for (const listener of listeners) listener([...files]);
     };
@@ -140,7 +162,7 @@ function bootstrap(nonce: string, mode: ExecutionMode) {
   parent.postMessage({ type: 'luxraj:ready', nonce }, '*');
 }
 
-export function controlDocument(source: string, nonce: string, mode: ExecutionMode = 'internal') {
+export function controlDocument(source: string, nonce: string, mode: SandboxMode = 'internal') {
   // Insert before application scripts, while keeping the application's doctype and browser mode.
   const preamble = /^(?:\s|<!--[\s\S]*?-->)*(?:<!doctype(?:\s[^>]*|)>)/i.exec(source)?.[0].length ?? 0;
   const script = '<script>(' + bootstrap.toString() + ')(' + JSON.stringify(nonce) + ',' + JSON.stringify(mode) + ')</script>';
@@ -175,4 +197,28 @@ export function downloadDestination(name: string, configured: string[], reposito
   if (configured.length === 1) return configured[0];
   const source = matching(repositoryInputs);
   return source.length === 1 ? source[0] : name;
+}
+
+
+/** Shared opaque-origin handshake. No CMS credentials enter the frame. */
+export function connectSandbox(frame: HTMLIFrameElement, source: string, mode: SandboxMode, receive: (data: unknown) => void, connected: () => void, initialFiles: () => File[] = () => []) {
+  const nonce = crypto.randomUUID();
+  let port: MessagePort | undefined;
+  let closed = false;
+  function attach(event: MessageEvent) {
+    if (closed || port || event.origin !== 'null' || event.source !== frame.contentWindow ||
+        event.data?.type !== 'luxraj:ready' || event.data.nonce !== nonce) return;
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.onmessage = ({ data }) => { if (!closed) receive(data); };
+    frame.contentWindow!.postMessage({ type: 'luxraj:attach', nonce }, { targetOrigin: '*', transfer: [channel.port2] });
+    port.postMessage({ type: 'files', files: initialFiles() });
+    connected();
+  }
+  window.addEventListener('message', attach);
+  frame.srcdoc = controlDocument(source, nonce, mode);
+  return {
+    send(message: unknown) { if (!closed) port?.postMessage(message); },
+    close() { closed = true; port?.close(); window.removeEventListener('message', attach); frame.removeAttribute('srcdoc'); },
+  };
 }

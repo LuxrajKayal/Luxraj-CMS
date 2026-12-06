@@ -2,11 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Box, ImagePlus, Upload, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
-import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
+import { NativePicker } from './NativePicker';
 import { AppTopbar, useUnsavedApp } from './PreviewChrome';
-import { nativeDependency as dependencyKind, type NativeApp } from '../../../supabase/functions/_shared/native-app-contracts';
+import { nativeDependency as dependencyKind, type NativeApp, type NativeScope } from '../../../supabase/functions/_shared/native-app-contracts';
 import { decodeBytes } from '../../../supabase/functions/_shared/file-bytes';
-import type { Repository } from '../../../supabase/functions/_shared/workspace-contracts';
 import { nativeRequest, packFile, preferenceKey, readPreference, writePreference } from './native-client';
 import { workspaceError } from '../workspace/api';
 
@@ -39,19 +38,6 @@ export function InstalledAppIcon({ app, member }: { app: NativeApp; member: bool
   return <AppIcon file={icon} />;
 }
 
-function InstallPicker({ repository, initialPath, name, onPick, close }: {
-  repository: Repository; initialPath: string; name: string; onPick(paths: string[]): void; close(): void;
-}) {
-  const [path] = useState(initialPath);
-  const load = useState(() => (path: string, signal: AbortSignal) =>
-    nativeRequest({ action: 'native_tree', repositoryId: repository.id, branch: 'main', install: true, path }, signal))[0];
-  return <RepositoryFilePicker scope={{ repositoryId: repository.id, branch: 'main' }}
-    repositoryLabel={repository.name} label="Choose installation folder"
-    folderOnly allowRootFolder initialPath={path} loadDirectory={load}
-    hint={'Confirm to commit the files to main in a subfolder named “' + name + '”.'}
-    onPick={onPick} onCancel={close} />;
-}
-
 export function AppEditor({ app, userId, save }: {
   app?: NativeApp; userId: string; save(app: NativeApp): void;
 }) {
@@ -63,11 +49,11 @@ export function AppEditor({ app, userId, save }: {
   const [loading, setLoading] = useState(!!app);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [repository, setRepository] = useState<Repository>();
+  const [choosing, setChoosing] = useState(false);
   const unsaved = details !== baseline;
   const back = app ? '/app-engine/run' : '/app-engine';
   const preference = preferenceKey(userId, 'installation');
-  const [initialPath] = useState(() => readPreference(preference, ''));
+  const [initial] = useState(() => readPreference<{ scope?: NativeScope; path?: string } | string>(preference, {}));
   const discardMessage = 'Discard unsaved application changes?';
   useUnsavedApp(unsaved || busy, discardMessage);
   useEffect(() => {
@@ -95,14 +81,14 @@ export function AppEditor({ app, userId, save }: {
     setDetails(current => ({ ...current, files: [...current.files.filter(file => !kinds.includes(dependencyKind(file.name))), ...selection] }));
     setError('');
   }
-  async function finish(parent?: string) {
-    setError(''); setBusy(true); setRepository(undefined);
+  async function finish(parent?: string, installation?: NativeScope) {
+    setError(''); setBusy(true); setChoosing(false);
     try {
       const files = await Promise.all(details.files.map(file => packFile(crypto.randomUUID(), file.name, file)));
       const icon = details.icon ? { ...await packFile(crypto.randomUUID(), details.icon.name, details.icon), icon: true } : null;
-      const result = await nativeRequest({ action: 'native_publish', id, revision, parent,
+      const result = await nativeRequest({ action: 'native_publish', id, revision, parent, installation,
         name: details.name.trim(), description: details.description.trim(), files: icon ? [...files, icon] : files });
-      if (parent !== undefined) writePreference(preference, parent);
+      if (parent !== undefined && installation) writePreference(preference, { scope: installation, path: parent });
       save(result.app);
     } catch (failure) { setError(workspaceError(failure)); }
     finally { setBusy(false); }
@@ -114,15 +100,7 @@ export function AppEditor({ app, userId, save }: {
     if (!details.files.some(file => dependencyKind(file.name) === 'html')) { setError('Select one HTML file.'); return; }
     setError('');
     if (app) await finish();
-    else {
-      setBusy(true);
-      try {
-        const result = await nativeRequest({ action: 'native_repositories' });
-        if (!result.installation) throw new Error('native_installation');
-        setRepository(result.installation);
-      } catch (failure) { setError(workspaceError(failure)); }
-      finally { setBusy(false); }
-    }
+    else setChoosing(true);
   }
 
   return <>
@@ -169,7 +147,8 @@ export function AppEditor({ app, userId, save }: {
         <Link className="app-engine-button" to={back}>Back</Link>
       </div>
     </form>}
-    {repository && <InstallPicker repository={repository} initialPath={initialPath} name={details.name.trim()}
-      onPick={([parent]) => void finish(parent)} close={() => setRepository(undefined)} />}
+    {choosing && <NativePicker label="Choose installation folder" folderOnly
+      initial={typeof initial === 'string' ? undefined : initial.scope} initialPath={typeof initial === 'string' ? initial : initial.path}
+      onPick={([parent], scope) => void finish(parent, scope)} onCancel={() => setChoosing(false)} />}
   </>;
 }
