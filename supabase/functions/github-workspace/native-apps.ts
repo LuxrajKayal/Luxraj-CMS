@@ -6,7 +6,7 @@ import type { FilePayload } from '../_shared/workspace-contracts.ts';
 import { validateFile } from './file-drafts.ts';
 import { isBranch, isCommit, WorkspaceError } from './git.ts';
 import type { Dependencies } from './handler.ts';
-import { appColumns, appRecord, installation, installationBranch, installationName, invalidNative, nativeConflict,
+import { appColumns, appRecord, installation, invalidNative, nativeConflict,
   nativeDescription, nativeId, nativePublication, type NativeRow } from './native-publication.ts';
 
 type GrantRow = { repository_id: number; branch: string; path: string; kind: NativeGrant['kind'] };
@@ -95,8 +95,10 @@ export function createNativeApps(client: SupabaseClient) {
         if (!member) {
           const pending = await allRows<NativeRow>((first, last) => apps().select(appColumns).not('pending', 'is', null).order('id').range(first, last));
           if (pending.length) {
-            const repos = await installation(deps).catch(() => null);
-            if (repos) for (const record of pending) await publication.reconcile(record, repos).catch(() => undefined);
+            for (const record of pending) {
+              const repos = await installation(deps, record.repository_id).catch(() => null);
+              if (repos) await publication.reconcile(record, repos).catch(() => undefined);
+            }
           }
         }
         const rows = await allRows<NativeRow>((first, last) => apps().select(appColumns).not('source_commit', 'is', null).order('name').order('id').range(first, last));
@@ -109,7 +111,7 @@ export function createNativeApps(client: SupabaseClient) {
         if (!nativeId(body.appId)) throw invalidNative();
         const row = await publication.row(body.appId);
         if (!row?.source_commit) throw revoked();
-        const { repo, git, remote } = await installation(deps);
+        const { repo, git, remote } = await installation(deps, row.repository_id);
         if (row.repository_id !== repo.id) throw nativeConflict();
         const assets = body.iconOnly ? row.assets.filter(file => file.kind === 'icon') : row.assets;
         const files = await Promise.all(assets.map(async asset => {
@@ -178,9 +180,7 @@ export function createNativeApps(client: SupabaseClient) {
         const allowed = member ? new Set((await grants(actor)).map(rule => rule.repositoryId)) : undefined;
         await remote.checkConnection();
         await authorize();
-        return { repositories: all.filter(repo => !allowed || allowed.has(repo.id)), installation: member ? null
-          : all.find(repo => repo.name.toLowerCase() === installationName.toLowerCase()) ?? null,
-          selection: member ? null : await deps.getPreference(actor) };
+        return { repositories: all.filter(repo => !allowed || allowed.has(repo.id)), selection: member ? null : await deps.getPreference(actor) };
       }
       case 'native_branches': {
         if (member) {
@@ -202,8 +202,6 @@ export function createNativeApps(client: SupabaseClient) {
         if (!directory && !path.length) throw invalidNative();
         await checkScope(scope, body.path, directory);
         const { repo, git, remote } = await repoFor(scope.repositoryId);
-        if (directory && body.install && (member || repo.name.toLowerCase() !== installationName.toLowerCase() ||
-            scope.branch !== installationBranch)) throw forbidden();
         const result = directory ? await git.fileManagerTree(repo, scope.branch, path, true)
           : await git.websiteFile(repo, scope.branch, path, isCommit(body.commit) ? body.commit : await git.requireBranch(repo, scope.branch), true);
         await remote.checkConnection();

@@ -4,11 +4,10 @@ import { nativeDependency, type NativeApp, type NativeAsset, type NativeRequest 
 import { maxFileBytes } from '../_shared/workspace-contracts.ts';
 import { writeCommit } from './commits.ts';
 import { validateFile } from './file-drafts.ts';
-import { WorkspaceError } from './git.ts';
+import { isBranch, WorkspaceError } from './git.ts';
+import { positiveId } from '../github-connection/github.ts';
 import type { Dependencies } from './handler.ts';
 
-export const installationName = 'LuxrajKayal/Luxraj-CMS';
-export const installationBranch = 'main';
 export const nativeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 export const nativeConflict = () => new WorkspaceError('native_conflict', 409);
@@ -17,11 +16,11 @@ export const invalidNative = () => new WorkspaceError('invalid_request', 400);
 const badPackage = () => new WorkspaceError('native_package', 422);
 type Metadata = { name: string; description: string; assets: NativeAsset[] };
 type Pending = { token: string; head: string; next: Metadata | null };
-export type NativeRow = Metadata & { id: string; repository_id: number; source_commit: string | null; folder: string; pending: Pending | null };
-export const appColumns = 'id,name,description,repository_id,folder,source_commit,assets,pending';
+export type NativeRow = Metadata & { id: string; repository_id: number; branch: string; source_commit: string | null; folder: string; pending: Pending | null };
+export const appColumns = 'id,name,description,repository_id,branch,folder,source_commit,assets,pending';
 
 export function appRecord(row: NativeRow): NativeApp {
-  return { id: row.id, name: row.name, description: row.description, folder: row.folder, revision: row.source_commit!, assets: row.assets };
+  return { id: row.id, repositoryId: row.repository_id, branch: row.branch, name: row.name, description: row.description, folder: row.folder, revision: row.source_commit!, assets: row.assets };
 }
 
 export function nativeDescription(description: unknown) {
@@ -66,9 +65,9 @@ async function validateBundle(body: Extract<NativeRequest, { action: 'native_pub
   return { name, description, assets };
 }
 
-export async function installation(deps: Pick<Dependencies, 'openGit'>) {
+export async function installation(deps: Pick<Dependencies, 'openGit'>, repositoryId: number) {
   const remote = await deps.openGit();
-  const repo = (await remote.repositories()).find(value => value.name.toLowerCase() === installationName.toLowerCase());
+  const repo = (await remote.repositories()).find(value => value.id === repositoryId);
   if (!repo) throw new WorkspaceError('native_installation', 409);
   return { remote, repo, git: await remote.forRepository(repo.id) };
 }
@@ -98,8 +97,8 @@ export function nativePublication(client: SupabaseClient) {
 
   async function verify(record: NativeRow, repos: Awaited<ReturnType<typeof installation>>) {
     if (record.repository_id !== repos.repo.id) throw nativeConflict();
-    const head = await repos.git.requireBranch(repos.repo, installationBranch);
-    const manifest = await repos.git.nativeFolder(repos.repo, installationBranch, record.folder.split('/'), head);
+    const head = await repos.git.requireBranch(repos.repo, record.branch);
+    const manifest = await repos.git.nativeFolder(repos.repo, record.branch, record.folder.split('/'), head);
     return { head, manifest };
   }
 
@@ -120,14 +119,22 @@ export function nativePublication(client: SupabaseClient) {
     if (!nativeId(body.id)) throw invalidNative();
     const deletion = body.action === 'native_delete';
     const desired = deletion ? null : await validateBundle(body);
-    const repos = await installation(deps);
     const parent = !deletion && typeof body.parent === 'string' ? body.parent : '';
     const proposedFolder = parent ? parent + '/' + desired?.name : desired?.name ?? '';
     let record = await row(body.id);
+    if (!record && deletion) return { deleted: true };
+    if (!record && body.revision !== undefined) throw nativeConflict();
+    const selected = !deletion ? body.installation : undefined;
+    if (!record && (!selected || !positiveId(selected.repositoryId) || !isBranch(selected.branch))) throw invalidNative();
+    const repositoryId = record?.repository_id ?? selected!.repositoryId;
+    const branch = record?.branch ?? selected!.branch;
+    if (selected && (selected.repositoryId !== repositoryId || selected.branch !== branch)) throw nativeConflict();
+    const repos = await installation(deps, repositoryId);
+    if (!isBranch(branch)) throw invalidNative();
     if (!record && desired && !body.revision && filePath(proposedFolder.split('/'))) {
       // A new form after a refresh can resume the same pending installation.
       const { data, error } = await table().select(appColumns).eq('repository_id', repos.repo.id)
-        .eq('folder', proposedFolder).is('source_commit', null).not('pending', 'is', null).maybeSingle();
+        .eq('branch', branch).eq('folder', proposedFolder).is('source_commit', null).not('pending', 'is', null).maybeSingle();
       if (error) throw error;
       record = data as NativeRow | null;
     }
@@ -142,7 +149,7 @@ export function nativePublication(client: SupabaseClient) {
     const folder = record?.folder ?? proposedFolder;
     if (!folder || !filePath(folder.split('/')) || (creating && folder !== proposedFolder)) throw badPackage();
     const base: NativeRow = record ?? { id: body.id, name: desired!.name, description: '', assets: [], folder,
-      repository_id: repos.repo.id, source_commit: null, pending: null };
+      repository_id: repos.repo.id, branch, source_commit: null, pending: null };
     if (base.source_commit && body.revision !== base.source_commit) {
       if (desired && !base.pending && base.name === desired.name && base.description === desired.description && matches(base.assets, desired.assets)) {
         return { app: appRecord(base) };
@@ -188,7 +195,7 @@ export function nativePublication(client: SupabaseClient) {
         if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
         await repos.remote.checkConnection();
         if ((await row(base.id))?.pending?.token !== token) throw nativeConflict();
-      }), { id: token, repository: repos.repo.name, branch: installationBranch, head, files: [],
+      }), { id: token, repository: repos.repo.name, branch: base.branch, head, files: [],
         message: (deletion ? 'Remove native app: ' : creating ? 'Install native app: ' : 'Update native app: ') + base.name },
       additions, deletions);
     } catch (error) {

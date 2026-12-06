@@ -6,11 +6,11 @@ export type NativeGrant = NativeScope & { path: string; kind: 'file' | 'folder' 
 export type NativeAssignment = { appIds: string[]; access: NativeGrant[] };
 export type NativeMember = { id: string; name: string; role: MemberRole; avatar: string | null };
 export type NativeAsset = { name: string; kind: 'html' | 'css' | 'js' | 'icon'; mime: string; blob: string };
-export type NativeApp = { id: string; name: string; description: string; folder: string; revision: string; assets: NativeAsset[] };
+export type NativeApp = NativeScope & { id: string; name: string; description: string; folder: string; revision: string; assets: NativeAsset[] };
 export type NativeBundle = { app: NativeApp; files: (NativeAsset & { contents: string })[] };
 export type NativeDraft = { id: string; name: string; path?: string; kind: 'member' | 'file' | 'text' };
 type Mode = { member?: boolean; appId?: string };
-type Publish = { id: string; revision?: string; parent?: string; name: string; description: string;
+type Publish = { id: string; revision?: string; parent?: string; installation?: NativeScope; name: string; description: string;
   files: (MemberOutput & { icon?: boolean })[] };
 
 export type NativeCalls = {
@@ -22,9 +22,9 @@ export type NativeCalls = {
   native_members: [object, { members: NativeMember[] }];
   native_assignment: [{ userId: string }, NativeAssignment];
   native_assign: [{ userId: string; assignment: NativeAssignment }, NativeAssignment];
-  native_repositories: [Mode, { repositories: Repository[]; installation: Repository | null; selection: Selection | null }];
+  native_repositories: [Mode, { repositories: Repository[]; selection: Selection | null }];
   native_branches: [Mode & { repositoryId: number }, { branches: string[] }];
-  native_tree: [Mode & NativeScope & { path: string; install?: boolean }, Directory];
+  native_tree: [Mode & NativeScope & { path: string }, Directory];
   native_read: [Mode & NativeScope & { path: string; commit?: string }, FilePayload];
   native_drafts: [Mode & Partial<NativeScope>, { drafts: NativeDraft[] }];
   native_draft: [Mode & Partial<NativeScope> & { draft: NativeDraft }, FilePayload];

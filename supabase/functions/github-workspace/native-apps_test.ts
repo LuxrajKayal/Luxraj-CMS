@@ -8,7 +8,8 @@ import type { Dependencies } from './handler.ts';
 
 const app = '00000000-0000-4000-8000-000000000001';
 const actor = '00000000-0000-4000-8000-000000000002';
-const repo = { id: 42, name: 'LuxrajKayal/Luxraj-CMS', defaultBranch: 'main', private: false };
+const repo = { id: 43, name: 'LuxrajKayal/Luxraj-Blog', defaultBranch: 'main', private: false };
+const installation = { repositoryId: repo.id, branch: 'development' };
 
 Deno.test('native grants expose only scoped paths, plus navigable parent folders', () => {
   const scope = { repositoryId: 42, branch: 'main' };
@@ -99,10 +100,12 @@ Deno.test('native installation reconciles an ambiguous GitHub response, replaces
     files: [entry, { ...entry, name: 'alternate.html' }] }, actor, deps), { message: 'native_package' });
   assert.equal(writes.length, 0);
   const installed = await store.publish({ action: 'native_publish', id: app, name: 'Writer', description: '', parent: 'apps',
-    files: [entry, style] }, actor, deps);
+    installation, files: [entry, style] }, actor, deps);
   assert.equal(installed.app?.revision, head);
   assert.equal(installed.app?.folder, 'apps/Writer');
-  assert.deepEqual(writes[0].branch, { branchName: 'main', repositoryNameWithOwner: repo.name });
+  assert.equal(installed.app?.repositoryId, repo.id);
+  assert.equal(installed.app?.branch, 'development');
+  assert.deepEqual(writes[0].branch, { branchName: 'development', repositoryNameWithOwner: repo.name });
   assert.deepEqual(writes[0].fileChanges.additions?.map(file => file.path), ['apps/Writer/Entry.HTML', 'apps/Writer/app.css']);
   const modified = await store.publish({ action: 'native_publish', id: app, revision: head, name: 'Writer',
     description: 'Produce articles', files: [entry] }, actor, deps);
