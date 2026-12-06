@@ -38,7 +38,9 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   };
 
   function send(message: unknown) {
-    void ready.then(() => port.postMessage(message));
+    void ready.then(() => {
+      if (appEngine || mode === 'internal') port.postMessage(message);
+    });
   }
   if (appEngine) {
     const report = (message: string) => send({ type: 'app-log', message: message.slice(0, 2000) });
@@ -118,7 +120,7 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     port = event.ports[0];
     port.onmessage = event => {
       const message = event.data;
-      if (message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
+      if (!appEngine && message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
         mode = message.mode;
         pending.clear();
         if (mode === 'local') files = [];

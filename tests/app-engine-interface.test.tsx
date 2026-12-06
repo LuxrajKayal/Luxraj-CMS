@@ -29,6 +29,7 @@ const installed: NativeApp = { id: 'writer', repositoryId: 42, branch: 'main', n
   description: 'Write a document.', assets: [asset] };
 let apps: NativeApp[];
 const repo = { id: 42, name: 'LuxrajKayal/Luxraj-CMS', defaultBranch: 'main', private: false };
+const otherRepo = { id: 43, name: 'LuxrajKayal/Luxraj-Blog', defaultBranch: 'main', private: false };
 
 beforeEach(() => {
   apps = [installed];
@@ -37,8 +38,8 @@ beforeEach(() => {
     switch (body.action) {
       case 'native_list': return { apps, pending: false };
       case 'native_open': return { app: installed, files: [{ ...asset, contents: encodeBytes(new TextEncoder().encode(html)) }] };
-      case 'native_repositories': return { repositories: body.member ? [] : [repo], selection: null };
-      case 'native_branches': return { branches: ['main'] };
+      case 'native_repositories': return { repositories: body.member ? [] : [repo, otherRepo], selection: null };
+      case 'native_branches': return { branches: body.repositoryId === 43 ? ['main', 'development'] : ['main'] };
       case 'native_tree': return { commit: installed.revision, entries: body.path ? [] : [{ name: 'native', kind: 'folder' }] };
       case 'native_publish': {
         const app = { ...installed, id: body.id, name: body.name, description: body.description };
@@ -86,16 +87,20 @@ test('requires one HTML file and publishes only after confirmation in the existi
   await screen.findByRole('dialog', { name: 'Choose installation folder' });
   await waitFor(() => expect(screen.getByRole('dialog', { name: 'Choose installation folder' }).textContent).toContain('LuxrajKayal/Luxraj-CMS · main'));
   expect(request.mock.calls.some(([call]) => call.action === 'native_publish')).toBe(false);
+  fireEvent.change(screen.getByLabelText('Repository'), { target: { value: '43' } });
+  await waitFor(() => expect(screen.getByRole('option', { name: 'development' })).toBeTruthy());
+  fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'development' } });
+  await waitFor(() => expect(screen.getByRole('dialog', { name: 'Choose installation folder' }).textContent).toContain('LuxrajKayal/Luxraj-Blog · development'));
   fireEvent.click(await screen.findByRole('button', { name: 'Open folder native' }));
   const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Select folder' });
   await waitFor(() => expect(confirm.disabled).toBe(false));
   fireEvent.click(confirm);
   expect(await screen.findByRole('heading', { name: 'Article tools' })).toBeTruthy();
   expect(request).toHaveBeenCalledWith(expect.objectContaining({
-    action: 'native_publish', parent: 'native', installation: { repositoryId: 42, branch: 'main' }, description: '',
+    action: 'native_publish', parent: 'native', installation: { repositoryId: 43, branch: 'development' }, description: '',
     files: [expect.objectContaining({ name: 'Article.HTML' })],
   }), undefined);
-  expect(JSON.parse(localStorage.getItem(preferenceKey('test-user', 'installation'))!)).toEqual({ scope: { repositoryId: 42, branch: 'main' }, path: 'native' });
+  expect(JSON.parse(localStorage.getItem(preferenceKey('test-user', 'installation'))!)).toEqual({ scope: { repositoryId: 43, branch: 'development' }, path: 'native' });
 });
 
 test('persists assignment changes for a selected existing member', async () => {
