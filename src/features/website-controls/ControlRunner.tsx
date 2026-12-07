@@ -10,13 +10,17 @@ import { memberRequest, workspaceError, workspaceRequest } from '../workspace/ap
 import { memberFile, memberOutput } from '../people/memberFiles';
 import { connectSandbox, downloadDestination, outputBatch, type ExecutionMode, type NativeFileRequest, type GeneratedOutput } from './bridge';
 import { RepositoryFilePicker } from './RepositoryFilePicker';
+import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
+import { draftFolderAt, draftRequest, packDraft, writeDraftFile } from '../workspace/draftFiles';
+import { acceptsType, unpackFile } from '../app-engine/native-client';
 
 type Output = GeneratedOutput & { id: string; status?: 'saved' | string };
 
-export function ControlRunner({ run, scope, inputs, close, submissionId, realTaskId, privateDrafts, onMemberSave, memberTasks }: {
+export function ControlRunner({ run, scope, inputs, close, submissionId, realTaskId, privateDrafts, onMemberSave, memberTasks, independent }: {
   run: WebsiteLaunch; scope?: FileScope; inputs: File[]; close(): void; submissionId?: string; realTaskId?: string;
   privateDrafts?: MemberFile[]; onMemberSave?(): void;
   memberTasks?: import('../../../supabase/functions/_shared/member-contracts').MemberTask[];
+  independent?: boolean;
 }) {
   const [files, setFiles] = useState(inputs);
   const [outputs, setOutputs] = useState<Output[]>([]);
@@ -33,6 +37,8 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   const repositoryInputs = useRef([...run.control.inputs]);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [draftInput, setDraftInput] = useState(false);
+  const [draftOutput, setDraftOutput] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -67,7 +73,8 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
         if (data?.type === 'bridge-error') { setError(String(data.message)); return; }
         if (data?.type !== 'outputs' && data?.type !== 'download') return;
         try {
-          const batch = data.type === 'download'
+          const batch = independent && scope ? outputBatch(data.type === 'download' ? [data.output] : data.outputs, [])
+            : data.type === 'download'
             ? outputBatch([data.output], []).map(item => ({
                 ...item, destination: downloadDestination(item.name, control.destinations, repositoryInputs.current),
               }))
@@ -84,7 +91,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       port.current?.close();
       port.current = undefined;
     };
-  }, [control.destinations, source]);
+  }, [control.destinations, source, independent, scope]);
 
   useEffect(() => { port.current?.send({ type: 'files', files: mode === 'internal' ? files : [] }); }, [files, mode]);
 
@@ -194,8 +201,31 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   }
 
   const [linkedTask, setLinkedTask] = useState('');
-  async function saveDrafts() {
+  async function readDraftInputs(ids: string[]) {
+    setReading(true);
+    const native = nativeRequestRef.current;
+    try {
+      if (native && !native.multiple && ids.length !== 1) throw new Error('Select one file.');
+      const selected: File[] = [];
+      for (const id of ids) {
+        const input = await draftRequest({ action: 'fs_read', id }, request.current?.signal);
+        const file = await unpackFile(input.entry.name, input.file);
+        if (!acceptsType(file.name, native?.accept ?? '', file.type)) throw new Error('Select files of the requested type.');
+        selected.push(file);
+      }
+      if (native && nativeRequestRef.current === native) {
+        port.current?.send({ type: 'native-files', id: native.id, files: selected });
+        nativeRequestRef.current = null;
+        setNativeRequest(null);
+      } else if (!native) setFiles(current => [...current, ...selected]);
+      setDraftInput(false);
+    } catch (failure) { setError(workspaceError(failure)); }
+    finally { setReading(false); }
+  }
+  async function saveDrafts(folder?: string | null) {
     if (saving || !unsaved || modeRef.current !== 'internal') return;
+    if (independent && scope && folder === undefined) { setDraftOutput(true); return; }
+    setDraftOutput(false);
     const pending = outputs.filter(output => output.status !== 'saved');
     const normalized = pending.map(output => output.destination.normalize('NFC').toLowerCase());
     if (scope && (new Set(normalized).size !== pending.length ||
@@ -215,6 +245,13 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
             file: await memberOutput(output.id, output.name, output.blob) }, signal);
           if (linkedTask) await memberRequest({action:'member_progress',taskId:linkedTask,status:'working',files:[output.id],append:true},signal);
           if (!signal?.aborted) onMemberSave?.();
+        } else if (independent) {
+          const path = output.destination.split('/');
+          if (submissionId) {
+            const file = await packDraft(new Uint8Array(await output.blob.arrayBuffer()), output.blob.type);
+            const directory = await draftFolderAt(folder ?? null, path.slice(0, -1), signal);
+            await draftRequest({ action: 'fs_submission_output', directory, name: path.at(-1)!, file, submissionId }, signal);
+          } else await writeDraftFile(folder ?? null, path, output.blob, signal);
         } else {
           const path = output.destination.split('/');
           const bytes = new Uint8Array(await output.blob.arrayBuffer());
@@ -252,6 +289,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       </fieldset>
       {mode === 'internal' && <>
         {!!(scope || control.inputs.length || privateDrafts?.length) && <button type="button" disabled={reading || switching} onClick={() => setPick(true)}><FolderOpen size={17} /> {scope ? 'Repository files' : 'Application inputs'}</button>}
+        {scope && independent && <button type="button" disabled={reading || switching} onClick={() => { setPick(false); setDraftInput(true); }}>Draft files</button>}
         <input ref={localInput} type="file" hidden multiple={nativeRequest?.multiple ?? true} accept={nativeRequest?.accept} onChange={event => {
           const selected = Array.from(event.target.files ?? []);
           const active = !scope && nativeRequestRef.current;
@@ -279,14 +317,14 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           {outputs.map(item => <div className="website-output" key={item.id}>
             <div className="website-output-name"><FileIcon size={19} /><strong>{item.name}</strong></div>
             <small>{item.blob.size.toLocaleString()} bytes · {item.status === 'saved' ? 'Draft saved' : 'Not staged'}</small>
-            {scope && <label>Destination for {item.name}
+            {scope && <label>{independent ? 'Draft path for ' : 'Destination for '}{item.name}
               <input value={item.destination} disabled={saving || item.status === 'saved'} onChange={event => {
                 const destination = event.target.value;
                 setOutputs(current => current.map(value => value.id === item.id ? { ...value, destination, status: undefined } : value));
               }} />
             </label>}
             <div className="website-output-actions">
-              {scope && <button type="button" disabled={saving || item.status === 'saved'} onClick={() => setDestinationId(item.id)}><FolderOpen size={15} /> Browse</button>}
+              {scope && !independent && <button type="button" disabled={saving || item.status === 'saved'} onClick={() => setDestinationId(item.id)}><FolderOpen size={15} /> Browse</button>}
               {item.status === 'saved' ? <span role="status">Draft saved</span> : <button type="button" disabled={saving}
                 aria-label={'Discard output ' + item.name} onClick={() => setOutputs(current => current.filter(value => value.id !== item.id))}>Discard</button>}
             </div>
@@ -307,7 +345,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       <span>{mode === 'internal' ? 'Internal · ' + files.length + ' supplied files · ' + outputs.length + ' outputs' : 'Local · browser file operations'}</span>
     </footer>
     {scope && mode === 'internal' && pick && !nativeRequest && <RepositoryFilePicker scope={scope} label="Additional repository inputs" multiple disabled={reading} errorMessage={error} onPick={addRepositoryFiles} onCancel={() => setPick(false)} />}
-    {scope && mode === 'internal' && nativeRequest && <RepositoryFilePicker key={nativeRequest.id} scope={scope} label="Choose repository file for application"
+    {scope && mode === 'internal' && nativeRequest && !draftInput && <RepositoryFilePicker key={nativeRequest.id} scope={scope} label="Choose repository file for application"
       multiple={nativeRequest.multiple} hint={nativeRequest.accept ? 'Application requests: ' + nativeRequest.accept : undefined}
       disabled={reading} errorMessage={error} onPick={deliverNative} onCancel={cancelNative} />}
     {!scope && mode === 'internal' && (pick || nativeRequest) && <section className="people-panel" aria-label="Assigned application inputs">
@@ -326,6 +364,10 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
         setOutputs(current => current.map(item => item.id === destinationId ? { ...item, destination: paths[0], status: undefined } : item));
         setDestinationId(null);
       }} />}
+    {scope && independent && mode === 'internal' && draftInput && <DraftFilePicker label="Choose application draft input" busy={reading}
+      multiple={nativeRequest?.multiple ?? true} cancel={() => setDraftInput(false)} choose={items => void readDraftInputs(items.map(item => item.id))} />}
+    {scope && independent && mode === 'internal' && draftOutput && <DraftDirectoryPicker
+      cancel={() => setDraftOutput(false)} choose={folder => void saveDrafts(folder)} />}
   </section>;
 }
 

@@ -11,6 +11,7 @@ import { DraftCommitControls, PendingDraftCommits } from './DraftCommit';
 import { DraftStaging, StageSelection } from './DraftStaging';
 import { draftFilesEvent, draftRequest, downloadDraft, packDraft } from './draftFiles';
 import { useEditBuffers } from './EditBuffers';
+import { SubmittedDraftEditor, submissionTarget } from '../people/SubmissionPublishPage';
 import './code-editor.css';
 
 const MonacoSource = lazy(() => import('./MonacoViews').then(module => ({ default: module.MonacoSource })));
@@ -231,6 +232,7 @@ export function DraftCodeEditorPage() {
   const [showStage, setShowStage] = useState(false);
   const { buffers, recoveryError } = useEditBuffers();
   const file = search.get('draft');
+  const submitted = submissionTarget(search);
   const folder = search.get('folder');
   function select(key: string, value: string | null) {
     setSearch(current => {
@@ -250,7 +252,9 @@ export function DraftCodeEditorPage() {
     <div className="editor-panes">
       <DraftExplorer directory={folder} onDirectory={id => select('folder', id)} openFile={entry => select('draft', entry.id)}
         actions={ids => <StageSelection ids={ids} />} />
-      {file && <div className="editor-document"><WorkingDraftEditor key={file} id={file} onClose={() => select('draft', null)} /></div>}
+      {submitted ? <div className="editor-document"><SubmittedDraftEditor key={submitted.file} {...submitted} independent
+        onClose={() => setSearch(folder ? { folder } : {})} onName={ignoreSubmittedName} onSaved={ignoreSubmittedName} /></div>
+        : file && <div className="editor-document"><WorkingDraftEditor key={file} id={file} onClose={() => select('draft', null)} /></div>}
     </div>
     {showStage && <>
       <DraftStaging controls={files => <DraftCommitControls files={files} />} />
@@ -258,3 +262,4 @@ export function DraftCodeEditorPage() {
     </>}
   </div>;
 }
+function ignoreSubmittedName() {}

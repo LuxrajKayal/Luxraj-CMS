@@ -6,6 +6,9 @@ import { WorkspaceError } from './git.ts';
 import { mergeDraftText } from './draft-merge.ts';
 
 type ObjectRow = { id: string; size: number; digest: string; mime: string };
+export type WorkingLink = { submissionId: string } | {
+  pictureId: string; pictureUrl: string; repositoryId: number; branch: string; path: string; digest: string;
+};
 type EntryRow = {
   id: string; parent_id: string | null; name: string; kind: DraftEntry['kind'];
   origin: string | null; legacy: string | null; updated_at: string; current: { size: number } | null;
@@ -151,12 +154,26 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
       throw error;
     }
   }
-  async function create(directory: string | null, entryName: string, generation?: string) {
-    const { data, error } = await client.rpc('cms_working_create', {
-      directory, entry_name: entryName, generation: generation ?? null,
+  async function create(directory: string | null, entryName: string, generation?: string, link?: WorkingLink) {
+    const { data, error } = await client.rpc(link ? 'cms_working_create_link' : 'cms_working_create', {
+      directory, entry_name: entryName, generation: generation ?? null, ...(link ? { link } : {}),
     });
     if (error) databaseError(error);
     return await getEntry(data as string);
+  }
+  async function createFile(directoryValue: unknown, entryNameValue: unknown, payload: unknown, link?: WorkingLink) {
+    const directory = directoryValue === null ? null : id(directoryValue);
+    const entryName = name(entryNameValue);
+    const { file, bytes } = await checkedDraftBytes(payload);
+    await recover();
+    const generation = await upload(file, bytes);
+    try {
+      const created = await create(directory, entryName, generation, link);
+      return created.generation === generation ? await document(created, file, false) : await read(created.id, false);
+    } catch (error) {
+      await discard(generation).catch(() => undefined);
+      throw error;
+    }
   }
 
   async function save(body: Record<string, unknown>) {
@@ -236,20 +253,8 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         return { entry: await getEntry(id(body.id)) };
       case 'fs_mkdir':
         return { entry: await create(body.directory === null ? null : id(body.directory), name(body.name)) };
-      case 'fs_create': {
-        const directory = body.directory === null ? null : id(body.directory);
-        const entryName = name(body.name);
-        const { file, bytes } = await checkedDraftBytes(body.file);
-        await recover();
-        const generation = await upload(file, bytes);
-        try {
-          const created = await create(directory, entryName, generation);
-          return created.generation === generation ? await document(created, file, false) : await read(created.id, false);
-        } catch (error) {
-          await discard(generation).catch(() => undefined);
-          throw error;
-        }
-      }
+      case 'fs_create':
+        return await createFile(body.directory, body.name, body.file);
       case 'fs_save':
         return await save(body);
       case 'fs_restore': {
@@ -314,5 +319,5 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         throw new WorkspaceError('invalid_request', 400);
     }
   };
-  return Object.assign(request, { read, purge });
+  return Object.assign(request, { read, purge, createFile });
 }

@@ -3,8 +3,13 @@ import { maxFileBytes, type Repository, type ReviewFile } from '../_shared/works
 import { filePath } from '../_shared/file-bytes.ts';
 import { WorkspaceError, type WorkspaceGit } from './git.ts';
 import type { createDraftFilesystem } from './draft-filesystem.ts';
+import type { DraftLink } from '../_shared/member-contracts.ts';
 
 type Stage = { revision: string; entry_id: string; path: string; generation: string };
+type LinkRow = {
+  entry_id: string; submission_id: string | null; picture_id: string | null; picture_url: string | null;
+  repository_id: number | null; branch: string | null; path: string | null; digest: string | null;
+};
 
 export function createDraftPublication(client: SupabaseClient, filesystem: ReturnType<typeof createDraftFilesystem>) {
   const reviews = client.from('cms_commit_reviews');
@@ -40,6 +45,9 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
     },
     async check(files: ReviewFile[], git: WorkspaceGit, repository: Repository, branch: string, head: string) {
       const rows = await candidates(files.map(file => file.revision));
+      const linked = await client.from('cms_working_links').select('*').in('entry_id', rows.map(row => row.entry_id));
+      if (linked.error) throw linked.error;
+      const byEntry = new Map((linked.data as LinkRow[]).map(link => [link.entry_id, link]));
       let size = 0;
       const checked = [];
       for (const [index, item] of rows.entries()) {
@@ -52,24 +60,37 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
         }
         const origin = await filesystem.read(item.entry_id, false);
         if (origin.entry.generation !== item.generation) throw new WorkspaceError('draft_changed', 409);
+        const association = byEntry.get(item.entry_id);
+        let link: DraftLink | undefined;
+        if (association?.submission_id) link = { submissionId: association.submission_id };
+        if (association?.picture_id && association.picture_url) {
+          if (association.repository_id !== repository.id || association.branch !== branch || association.path !== file.path ||
+            association.digest !== origin.file.sha256) throw new WorkspaceError('invalid_profile_destination', 409);
+          link = { pictureId: association.picture_id, pictureUrl: association.picture_url };
+        }
         if (file.file && (file.file.sha256 !== origin.file.sha256 || file.file.size !== origin.file.size)) {
           throw new WorkspaceError('file_integrity', 409);
         }
         size += origin.file.size;
         if (size > maxFileBytes) throw new WorkspaceError('commit_too_large', 422);
-        const reviewFile = { ...file, file: { size: origin.file.size, sha256: origin.file.sha256, originalBlob: remote.blob } };
-        checked.push({ contents: origin.file.contents, size: origin.file.size, reviewFile });
+        const reviewFile = {
+          ...file, file: { size: origin.file.size, sha256: origin.file.sha256, originalBlob: remote.blob },
+          ...(association?.picture_id ? { working: { ...file.working, pictureId: association.picture_id } } : {}),
+        };
+        checked.push({ contents: origin.file.contents, size: origin.file.size, reviewFile, link });
       }
       return checked;
     },
     async dispatch(reviewId: string, userId: string) {
-      const { error } = await client.rpc('cms_working_dispatch', { review_id: reviewId, actor_id: userId });
-      if (error && ['draft_changed', 'review_expired'].includes(error.message)) throw new WorkspaceError(error.message, 409);
+      const { error } = await client.rpc('cms_working_dispatch_linked', { review_id: reviewId, actor_id: userId });
+      if (error && ['draft_changed', 'review_expired', 'task_review_stale', 'picture_review_stale'].includes(error.message)) {
+        throw new WorkspaceError(error.message, 409);
+      }
       if (error) throw error;
     },
     async record(reviewId: string, userId: string, sha: string) {
       const args = { review_id: reviewId, actor_id: userId, github_sha: sha };
-      const { data, error } = await client.rpc('cms_working_record', args);
+      const { data, error } = await client.rpc('cms_working_record_verified', args);
       if (error) throw error;
       const { objects, removed } = data as { objects: string[]; removed: number };
       for (let index = 0; index < objects.length; index += 100) {
@@ -79,6 +100,10 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
       return { cleanupPending: !!done.error || !done.data, removed };
     },
     async cancel(reviewId: string, userId: string, definitive = false) {
+      if (definitive) {
+        const release = await client.rpc('cms_release_linked_review', { review_key: reviewId, actor: userId });
+        if (release.error) throw release.error;
+      }
       const query = reviews.delete().eq('id', reviewId).eq('user_id', userId).eq('working', true).is('commit_sha', null);
       if (!definitive) query.eq('working_dispatched', false);
       const { data, error } = await query.select('id').maybeSingle();

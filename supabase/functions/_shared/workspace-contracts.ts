@@ -96,7 +96,7 @@ export type ProfilePictureLocation = { repositoryId: number; branch: string; fol
 export type ReviewFile = {
   path: string; revision: string; digest?: string;
   file?: { size: number; sha256: string; originalBlob: string | null };
-  working?: { entryId: string; generation: string; path: string };
+  working?: { entryId: string; generation: string; path: string; pictureId?: string };
 };
 export type CommitReview = { id: string; repository: string; branch: string; head: string; message: string; files: ReviewFile[] };
 export type CommitReceipt = { sha: string; url: string; retained: number | null; fileCount: number; reviewId?: string; cleanupPending?: boolean };

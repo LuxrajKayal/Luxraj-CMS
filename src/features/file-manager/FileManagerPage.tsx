@@ -11,11 +11,13 @@ import { FileWorkspacePicker, FolderPicker, useFileDirectory, type FileScope } f
 import { verifyPublicPicture } from './profile-proof';
 import {memberFile} from '../people/memberFiles';
 import type {MemberOutput} from '../../../supabase/functions/_shared/member-contracts';
+import { DraftDirectoryPicker } from '../workspace/DraftExplorer';
+import { writeDraftFile } from '../workspace/draftFiles';
 
 type SubmissionImport={submissionId:string;fileId:string;taskId:string;output:MemberOutput};
 type Item = { id: number; file: File; name: string; submission?:SubmissionImport; preview?: { inspected: FileInspection; proposed: FilePayload }; error?: string };
 
-function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: { scope: FileScope; profile?: ProfilePictureLocation; onBusy(value: boolean): void;submissionId?:string;fileId?:string;onImported(submissionId:string,fileId:string):void }) {
+function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, independent }: { scope: FileScope; profile?: ProfilePictureLocation; onBusy(value: boolean): void;submissionId?:string;fileId?:string;onImported(submissionId:string,fileId:string):void;independent?:boolean }) {
   const [folder, setFolder] = useState(() => profile?.folder.split('/') ?? []);
   const [items, setItems] = useState<Item[]>([]);
   const [drafts, setDrafts] = useState<StoredFile[]>([]);
@@ -26,6 +28,7 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [draftDestination, setDraftDestination] = useState<Item[] | null>(null);
   const sequence = useRef(0);
   const request = useRef<AbortController | null>(null);
   const existingNames = useId();
@@ -92,6 +95,7 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: {
   }
 
   function save(selected: Item[]) {
+    if (independent && !profile && selected.every(item => !item.submission)) { setDraftDestination(selected); return; }
     void run('Saving inspected drafts…', async signal => {
       let saved = 0;
       for (const item of selected) {
@@ -121,6 +125,22 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: {
       if (!signal.aborted) setStatus(saved + ' of ' + selected.length + ' file drafts saved. Review saved files in Source Control.');
     });
   }
+  function saveCopies(directory: string | null) {
+    const selected = draftDestination ?? [];
+    setDraftDestination(null);
+    void run('Saving working drafts…', async signal => {
+      let saved = 0;
+      for (const item of selected) {
+        if (signal.aborted) return;
+        try {
+          await writeDraftFile(directory, [item.name], item.file, signal);
+          setItems(previous => previous.filter(candidate => candidate.id !== item.id));
+          saved++;
+        } catch (error) { patch(item.id, { error: workspaceError(error) }); }
+      }
+      setStatus(saved + ' of ' + selected.length + ' working drafts saved.');
+    });
+  }
 
   function verify(item: StoredFile) {
     setVerified('');
@@ -138,6 +158,7 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: {
     (item.path.split('/').slice(0, -1).join('/') === profile.folder && item.mime === 'image/webp'));
   const inspected = items.filter(item => !!item.preview);
   return <div className="module-body module-scroll file-manager">
+    {draftDestination && <DraftDirectoryPicker cancel={() => setDraftDestination(null)} choose={saveCopies} />}
     {profile && <p>Staging WebP pictures for <code>{profile.folder}</code> · <Link to="/settings/profile-picture-location">Edit location</Link></p>}
     {!profile && <FolderPicker folder={folder} directory={directory} disabled={!!busy} choose={path => {
       setFolder(path); setPreviewId(null); setItems(list => list.map(item => ({ ...item, preview: undefined, error: undefined })));
@@ -197,7 +218,7 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported }: {
   </div>;
 }
 
-export default function FileManagerPage() {
+export default function FileManagerPage({ independent = false }: { independent?: boolean } = {}) {
   const { workspace: { selection }, saving } = useWorkspace();
   const [parameters,setParameters] = useSearchParams();
   const submissionId=parameters.get('submission')??undefined,fileId=parameters.get('file')??undefined;
@@ -227,7 +248,7 @@ export default function FileManagerPage() {
     {!profileMode && !selection?.branch && <p className="module-body">Select a repository and branch to manage files.</p>}
     {canOpen && <Manager key={JSON.stringify([selection.repositoryId, selection.branch, profileMode])}
       scope={{ repositoryId: selection.repositoryId, branch: selection.branch! }} profile={profileMode ? location ?? undefined : undefined}
-      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} />}
+      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} independent={independent} />}
   </div>;
 }
 

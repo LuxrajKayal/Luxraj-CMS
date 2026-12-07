@@ -9,6 +9,8 @@ import {RepositoryFilePicker} from '../website-controls/RepositoryFilePicker';
 import {useEditBuffers} from '../workspace/EditBuffers';
 import {memberRequest,workspaceRequest,workspaceError} from '../workspace/api';
 import {memberFile} from './memberFiles';
+import { DraftDirectoryPicker } from '../workspace/DraftExplorer';
+import { draftRequest, packDraft } from '../workspace/draftFiles';
 import '../website-controls/website-controls.css';
 
 const MonacoSource=lazy(()=>import('../workspace/MonacoViews').then(m=>({default:m.MonacoSource})));
@@ -22,7 +24,7 @@ export function submissionTarget(params:URLSearchParams){
  const submission=params.get('submission'),file=params.get('file');
  return submission&&file?{submission,file}:null;
 }
-export function SubmittedDraftEditor({submission,file,scope,onClose,onSaved,onName}:{submission:string;file:string;scope:{repositoryId:number;branch:string};onClose():void;onSaved(path:string):void;onName(name:string):void}){
+export function SubmittedDraftEditor({submission,file,scope,onClose,onSaved,onName,independent}:{submission:string;file:string;scope?:{repositoryId:number;branch:string};onClose():void;onSaved(path:string):void;onName(name:string):void;independent?:boolean}){
   const {buffers,put,remove,positions,putPosition,editing,setEditing}=useEditBuffers();
   const [record,setRecord]=useState<{file:MemberOutput;taskId:string}>();
   useEffect(()=>{if(record)onName(record.file.name);},[record,onName]);
@@ -83,6 +85,23 @@ export function SubmittedDraftEditor({submission,file,scope,onClose,onSaved,onNa
       setSaved(true);onSaved(destination);setNotice('Task-linked draft saved. Confirm its commit in Source Control to complete '+record.taskId+'.');
     }catch(f){setError(f instanceof Error&&['invalid_submission_path','submission_editor_unsupported','submission_editor_conflict','submission_size'].includes(f.message)?f.message:workspaceError(f));}finally{setBusy('');}
   }
+  async function saveWorking(directory: string | null) {
+    if (!record || originalText === null || busy || saved) return;
+    setError('');
+    setBusy('Saving task-linked draft…');
+    try {
+      const bytes = source === originalText ? decodeBytes(record.file.contents!) : new TextEncoder().encode(source);
+      if (bytes.length > 1024 * 1024) throw new Error('submission_size');
+      await draftRequest({ action: 'fs_submission_copy', directory, name: record.file.name, submissionId: submission,
+        submissionFileId: file, file: await packDraft(bytes, record.file.mime) });
+      setSavedSource(source);
+      remove(recoveryKey, buffer);
+      setShowDestination(false);
+      setSaved(true);
+      setNotice('Task-linked draft saved. Stage it in Source Control when it is ready to publish.');
+    } catch (failure) { setError(failure instanceof Error && failure.message === 'submission_size' ? failure.message : workspaceError(failure)); }
+    finally { setBusy(''); }
+  }
   const localErrors:Record<string,string>={invalid_submission_path:'Enter a valid repository destination path.',submission_editor_unsupported:'This file is not supported by Code Editor. Use File Manager.',submission_editor_conflict:'Resolve unsaved Code Editor changes at this destination first.',submission_size:'The file exceeds the supported editor or upload size.'};
   const message=localErrors[error]??error;
 
@@ -97,7 +116,9 @@ export function SubmittedDraftEditor({submission,file,scope,onClose,onSaved,onNa
       {notice&&<p className="workspace-notice" role="status">{notice} <Link to="/source-control">Review and commit</Link></p>}
       {originalText===null?<p>Binary, invalid UTF-8 or over 1 MiB. <Link to={'/file-manager?'+new URLSearchParams({submission,file})}>Open in File Manager</Link></p>:
         <Suspense fallback={<p role="status">Loading editor…</p>}><MonacoSource path={record.file.name} source={source} readOnly={readOnly||!!busy} onChange={edit} initialPosition={positions[recoveryKey]} onPositionChange={p=>putPosition(recoveryKey,p)}/></Suspense>}
-      {showDestination&&!saved&&<section className="ide-submission-destination" aria-label="Publishing destination">
+      {showDestination && !saved && independent && <DraftDirectoryPicker cancel={() => setShowDestination(false)}
+        choose={folder => void saveWorking(folder)} />}
+      {showDestination&&!saved&&!independent&&scope&&<section className="ide-submission-destination" aria-label="Publishing destination">
         <div className="workspace-actions"><strong>Save draft to repository</strong><button type="button" disabled={!!busy} onClick={()=>setShowDestination(false)}>Cancel</button></div>
         <p>Choose the final path on the selected branch. The original submission remains unchanged.</p>
         <label>Destination path<input value={destination} disabled={!!busy} onChange={e=>{setDestination(e.target.value);setInspected(undefined);}}/></label>

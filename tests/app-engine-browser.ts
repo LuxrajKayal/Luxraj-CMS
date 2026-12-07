@@ -67,12 +67,66 @@ async function test(modular: boolean) {
   } finally { session?.close(); frame.remove(); }
 }
 
+async function directoryTest() {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads');
+  document.body.append(frame);
+  const files = new Map<string, Blob>();
+  const source = `<!doctype html><input id="picker" type="file" webkitdirectory><script>
+    const picker = document.getElementById('picker');
+    picker.onchange = async () => {
+      try {
+        if (picker.files[0].webkitRelativePath !== 'fixture/nested/input.txt') throw Error('relative input path');
+        const folder = await showDirectoryPicker({ mode: 'readwrite' });
+        const nested = await folder.getDirectoryHandle('nested', { create: true });
+        const assets = await nested.getDirectoryHandle('assets', { create: true });
+        const output = await assets.getFileHandle('output.txt', { create: true });
+        const stream = await output.createWritable();
+        await stream.write('nested ');
+        await stream.write(new Blob(['file']));
+        await stream.close();
+        LuxrajCMS.log('folder-ok');
+      } catch (error) { LuxrajCMS.log('FAIL ' + error.message); }
+    };
+    LuxrajCMS.ready.then(() => picker.click());
+  </script>`;
+  let session: ReturnType<typeof connectSandbox> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Directory output fixture did not complete')), 8000);
+      session = connectSandbox(frame, source, { input: 'draft', output: 'draft', directories: true }, async message => {
+        const value = message as { type: string; id: number; root: number; path: string[]; directory: boolean; data: Blob; message: string };
+        try {
+          if (value.type === 'native-pick') {
+            check(value.directory, 'expected a directory input request');
+            session?.send({ type: 'native-files', id: value.id, files: [new File(['input'], 'input.txt')],
+              relativePaths: ['fixture/nested/input.txt'] });
+          }
+          if (value.type === 'directory-pick') session?.send({ type: 'directory-result', id: value.id, value: { root: 100, name: 'Fixture' } });
+          if (value.type === 'directory-mkdir' || value.type === 'directory-write') {
+            check(value.root === 100, 'wrong scoped output folder');
+            if (value.type === 'directory-write') files.set(value.path.join('/'), value.data);
+            session?.send({ type: 'directory-result', id: value.id });
+          }
+          if (value.type === 'app-log' && value.message.startsWith('FAIL')) throw new Error(value.message);
+          if (value.type === 'app-log' && value.message === 'folder-ok') {
+            check(await files.get('nested/assets/output.txt')?.text() === 'nested file', 'nested output path or bytes');
+            clearTimeout(timer);
+            resolve();
+          }
+        } catch (error) { clearTimeout(timer); reject(error); }
+      }, () => {});
+    });
+  } finally { session?.close(); frame.remove(); }
+}
+
 (async () => {
   try {
     await test(false);
     await test(true);
+    await directoryTest();
     document.body.dataset.result = 'pass';
-    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application DOM, CSS, events, theme, route, file input and output.';
+    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input and nested output.';
   } catch (error) {
     document.body.dataset.result = 'fail';
     document.getElementById('result')!.textContent = String(error);

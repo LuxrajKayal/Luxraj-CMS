@@ -2,19 +2,21 @@ import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
 
 export type ExecutionMode = 'internal' | 'local';
-export type SandboxModes = { input: 'local' | 'repository'; output: 'local' | 'draft' };
+export type SandboxModes = { input: 'local' | 'repository' | 'draft'; output: 'local' | 'draft'; directories?: boolean };
 export type SandboxMode = ExecutionMode | SandboxModes;
-export type NativeFileRequest = { id: number; multiple: boolean; accept: string };
+export type NativeFileRequest = { id: number; multiple: boolean; accept: string; directory?: boolean };
 
 export type GeneratedOutput = { name: string; blob: Blob; destination: string };
 
 // Runs inside the opaque-origin document. Keep this function independent of the CMS bundle.
 function bootstrap(nonce: string, mode: SandboxMode) {
-  const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input === 'repository';
+  const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input !== 'local';
   const outputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.output === 'draft';
   const appEngine = typeof mode !== 'string';
+  const directories = typeof mode !== 'string' && mode.directories;
   let nextRequest = 0;
   const pending = new Map<number, HTMLInputElement>();
+  const directoryRequests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   const blobUrls = new Map<string, Blob>();
   const nativeObjectURL = URL.createObjectURL;
   const nativeRevokeURL = URL.revokeObjectURL;
@@ -42,6 +44,77 @@ function bootstrap(nonce: string, mode: SandboxMode) {
       if (appEngine || mode === 'internal') port.postMessage(message);
     });
   }
+  if (directories) {
+    function operation(type: string, values: object = {}) {
+      return new Promise<unknown>((resolve, reject) => {
+        const id = ++nextRequest;
+        directoryRequests.set(id, { resolve, reject });
+        send({ type, id, ...values });
+      });
+    }
+    const checked = (name: string) => {
+      if (typeof name !== 'string' || !name || name === '.' || name === '..' ||
+        /[\/\\\x00-\x1f\x7f:*?"<>|]/.test(name) || new TextEncoder().encode(name).length > 255) {
+        throw new DOMException('Invalid output name.', 'TypeError');
+      }
+      return name;
+    };
+    const fileHandle = (root: number, path: string[]) => ({
+      kind: 'file', name: path.at(-1),
+      async createWritable(options?: { keepExistingData?: boolean }) {
+        if (options?.keepExistingData) throw new DOMException('Reading existing output bytes is unsupported.', 'NotSupportedError');
+        let open = true;
+        let bytes = 0;
+        const parts: Blob[] = [];
+        return {
+          async write(data: unknown) {
+            if (!open) throw new DOMException('The writable is closed.', 'InvalidStateError');
+            if (data && typeof data === 'object' && 'type' in data && !ArrayBuffer.isView(data) && !(data instanceof Blob)) {
+              const command = data as { type?: string; data?: unknown; position?: number };
+              if (command.type !== 'write' || command.position !== undefined) {
+                throw new DOMException('Only sequential writes are supported.', 'NotSupportedError');
+              }
+              data = command.data;
+            }
+            if (ArrayBuffer.isView(data)) data = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+            if (!(data instanceof Blob) && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data) && typeof data !== 'string') {
+              throw new TypeError('Use text, a Blob, or bytes for an output file.');
+            }
+            const part = data instanceof Blob ? data : new Blob([data as BlobPart]);
+            bytes += part.size;
+            if (bytes > 8388608) throw new DOMException('A file exceeds the 8 MiB limit.', 'QuotaExceededError');
+            parts.push(part);
+          },
+          async close() {
+            if (!open) throw new DOMException('The writable is closed.', 'InvalidStateError');
+            open = false;
+            await operation('directory-write', { root, path, data: new Blob(parts, { type: parts[0]?.type }) });
+          },
+          async abort() { open = false; parts.length = 0; },
+        };
+      },
+    });
+    function directoryHandle(root: number, path: string[], name: string) {
+      return {
+        kind: 'directory', name,
+        async getDirectoryHandle(segment: string, options?: { create?: boolean }) {
+          const name = checked(segment);
+          const next = [...path, name];
+          await operation('directory-mkdir', { root, path: next, create: options?.create === true });
+          return directoryHandle(root, next, name);
+        },
+        async getFileHandle(segment: string, options?: { create?: boolean }) {
+          if (!options?.create) throw new DOMException('Only new output files are supported.', 'NotSupportedError');
+          return fileHandle(root, [...path, checked(segment)]);
+        },
+      };
+    }
+    Object.defineProperty(window, 'showDirectoryPicker', { configurable: true, value: async (options?: { mode?: string }) => {
+      if (options?.mode && options.mode !== 'readwrite') throw new DOMException('Only output directory handles are supported.', 'NotSupportedError');
+      const chosen = await operation('directory-pick') as { root: number; name: string };
+      return directoryHandle(chosen.root, [], chosen.name);
+    } });
+  }
   if (appEngine) {
     const report = (message: string) => send({ type: 'app-log', message: message.slice(0, 2000) });
     window.addEventListener('error', event => { if (event instanceof ErrorEvent) report(event.message); });
@@ -49,13 +122,14 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     window.addEventListener('load', () => send({ type: 'app-loaded' }), { once: true });
   }
   function pick(input: HTMLInputElement) {
+    const directory = input.hasAttribute('webkitdirectory');
     if (!inputMode() || input.type !== 'file' || input.matches(':disabled') ||
-        input.hasAttribute('webkitdirectory')) return false;
+      (directory && (typeof mode === 'string' || mode.input !== 'draft'))) return false;
     // A single active native picker, with cancellation if another input requests a file.
     pending.clear();
     const id = ++nextRequest;
     pending.set(id, input);
-    send({ type: 'native-pick', id, multiple: input.multiple, accept: input.accept });
+    send({ type: 'native-pick', id, multiple: input.multiple || directory, accept: input.accept, ...(directory ? { directory: true } : {}) });
     return true;
   }
   function capture(anchor: HTMLAnchorElement) {
@@ -130,11 +204,19 @@ function bootstrap(nonce: string, mode: SandboxMode) {
         port.postMessage({ type: 'mode-ready', mode });
         return;
       }
-      if (appEngine && message?.type === 'modes' && ['local', 'repository'].includes(message.input) && ['local', 'draft'].includes(message.output)) {
+      if (appEngine && message?.type === 'modes' && ['local', 'repository', 'draft'].includes(message.input) && ['local', 'draft'].includes(message.output)) {
         const oldInput = inputMode();
         mode = { input: message.input, output: message.output };
         if (oldInput && !inputMode()) { pending.clear(); files = []; for (const listener of listeners) listener([]); }
         port.postMessage({ type: 'modes-ready', input: message.input, output: message.output });
+        return;
+      }
+      if (directories && message?.type === 'directory-result') {
+        const request = directoryRequests.get(message.id);
+        if (!request) return;
+        directoryRequests.delete(message.id);
+        if (message.error) request.reject(new DOMException(String(message.error), message.name ?? 'InvalidStateError'));
+        else request.resolve(message.value);
         return;
       }
       if (message?.type === 'native-files') {
@@ -146,6 +228,13 @@ function bootstrap(nonce: string, mode: SandboxMode) {
           const transfer = new DataTransfer();
           for (const file of message.files) transfer.items.add(file);
           input.files = transfer.files;
+          if (input.hasAttribute('webkitdirectory') && Array.isArray(message.relativePaths)) {
+            Array.from(input.files ?? []).forEach((file, index) => {
+              if (typeof message.relativePaths[index] === 'string') {
+                Object.defineProperty(file, 'webkitRelativePath', { value: message.relativePaths[index] });
+              }
+            });
+          }
           input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         } catch {

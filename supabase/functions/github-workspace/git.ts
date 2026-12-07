@@ -4,7 +4,7 @@ import { decodeBytes, filePath, gitBlobSha, sha256 } from '../_shared/file-bytes
 import type { Directory, FileVersion, HtmlDiscovery, Repository, SourceFile, TreeEntry } from '../_shared/workspace-contracts.ts';
 
 const maxSourceBytes = 1024 * 1024;
-const sourceName = /\.(?:html?|css|[cm]?js|jsx|tsx?|jsonc?|md|txt|xml|ya?ml|svg)$/i;
+const sourceName = /\.(?:html?|css|[cm]?js|jsx|tsx?|jsonc?)$/i;
 const nonSourceName = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|pdf|zip|gz|7z|rar|woff2?|ttf|otf|mp[34]|webm|mov|exe|dll|wasm)$/i;
 export const isCommit = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value);

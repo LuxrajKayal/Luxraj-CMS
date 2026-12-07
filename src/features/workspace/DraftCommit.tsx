@@ -176,7 +176,8 @@ export function RepositoryExplorerPage() {
 
   return <div className="module-stack workspace">
     <ModuleTopbar title="Repository Explorer"><Link to="/source-control">Back to Source Control</Link></ModuleTopbar>
-    {error && <p className="module-body" role="alert">{error}</p>}
+    {error && <p className="module-body" role="alert">{error}
+      {pendingId && !pending && <> <Link to={'/source-control/repository-changes?recover=' + pendingId}>Open repository-bound review</Link></>}</p>}
     {!intent && !pendingId && !pending && !receipt && <p className="module-body">Stage files and press Commit in Source Control to choose a destination.</p>}
     {intent && !pendingId && <ModulePanel title="Commit destination">
       <div className="workspace-actions">

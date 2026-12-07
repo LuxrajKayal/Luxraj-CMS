@@ -1,10 +1,11 @@
 import { positiveId } from '../github-connection/github.ts';
-import { filePath, gitBlobSha } from '../_shared/file-bytes.ts';
+import { encodeBytes, filePath, gitBlobSha } from '../_shared/file-bytes.ts';
 import type { Selection } from '../_shared/workspace-contracts.ts';
 import { picturePublicUrl, type DraftLink } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
 import { isBranch, isCommit, WorkspaceError, type WorkspaceGit } from './git.ts';
 import { publicPrefix, toStored, validateFile, type FileDrafts } from './file-drafts.ts';
+import type { createDraftFilesystem } from './draft-filesystem.ts';
 
 const actions = new Set(['file_manager_tree', 'file_inspect', 'file_save', 'file_drafts', 'file_comparison',
   'profile_picture_location', 'save_profile_picture_location', 'profile_picture_stage', 'verify_profile_picture']);
@@ -13,6 +14,7 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export async function fileManager(body: Record<string, unknown> | null, userId: string, deps: {
   fileDrafts?: FileDrafts;
   members?: ReturnType<typeof createMembers>;
+  createWorkingFile?: ReturnType<typeof createDraftFilesystem>['createFile'];
   isAdmin(id: string): Promise<boolean>;
   getPreference(id: string): Promise<Selection | null>;
   openGit(): Promise<{
@@ -117,6 +119,12 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
       if (inspected.blob !== originalBlob) throw new WorkspaceError('commit_file_conflict', 409, { path: target });
       if (originalBlob && await gitBlobSha(payload.bytes) === originalBlob) throw new WorkspaceError('file_unchanged', 422);
       await check();
+      if (deps.createWorkingFile && link && 'pictureId' in link) {
+        await validateLink();
+        return await deps.createWorkingFile(null, segments.at(-1)!, {
+          contents: encodeBytes(payload.bytes), size: payload.size, sha256: payload.sha256, mime: payload.mime,
+        }, { ...link, repositoryId, branch, path: target, digest: payload.sha256 });
+      }
       const draft = await files.save(fileScope, inspected.commit, inspected.blob, payload, async () => {
         if (await git.requireBranch(repository, branch) !== inspected.commit) throw new WorkspaceError('branch_changed', 409);
         if (profile) {

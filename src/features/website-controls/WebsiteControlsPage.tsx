@@ -11,7 +11,7 @@ import { ControlRegistration } from './ControlRegistration';
 import { ControlRunner, controlInput } from './ControlRunner';
 import './website-controls.css';
 
-export default function WebsiteControlsPage() {
+export default function WebsiteControlsPage({ independent = false }: { independent?: boolean } = {}) {
   const { workspace } = useWorkspace();
   const [params] = useSearchParams();
   const submission = params.get('submission');
@@ -22,12 +22,12 @@ export default function WebsiteControlsPage() {
     <div className="module-body"><Link to="/repositories">Select a repository and branch</Link></div>
   </>;
   return <ScopedControls key={JSON.stringify([repository.id, selection.branch, params.toString()])}
-    repository={repository.name} repositoryId={repository.id} branch={selection.branch}
+    repository={repository.name} repositoryId={repository.id} branch={selection.branch} independent={independent}
     submitted={submission ? { id: submission, files: params.getAll('file') } : undefined} />;
 }
 
-function ScopedControls({ repository, repositoryId, branch, submitted }: FileScope & {
-  repository: string; submitted?: { id: string; files: string[] };
+function ScopedControls({ repository, repositoryId, branch, submitted, independent }: FileScope & {
+  repository: string; submitted?: { id: string; files: string[] }; independent?: boolean;
 }) {
   const [controls, setControls] = useState<WebsiteControl[] | null>(null);
   const [adding, setAdding] = useState(false);
@@ -116,7 +116,7 @@ function ScopedControls({ repository, repositoryId, branch, submitted }: FileSco
       {!controls && (error
         ? <button type="button" onClick={() => { setError(''); setReload(value => value + 1); }}>Retry loading controls</button>
         : <p role="status">Loading stored controls…</p>)}
-      {active ? <ControlRunner scope={scope} run={active.launched} inputs={active.files} close={() => setActive(null)}
+      {active ? <ControlRunner scope={scope} independent={independent} run={active.launched} inputs={active.files} close={() => setActive(null)}
         submissionId={submitted?.id} realTaskId={active.taskId} /> :
         adding ? <ControlRegistration scope={scope} saving={!!working} save={register}
           cancel={() => { setAdding(false); setError(''); }} /> :

@@ -7,15 +7,18 @@ import { useEditBuffers } from '../workspace/EditBuffers';
 import { BranchPicker, useWorkspace } from '../workspace/WorkspaceLayout';
 import { workspaceError, workspaceRequest } from '../workspace/api';
 import { defaultSelection, identification, openingTag, pagesFor, prepareBoilerplate, websites } from './boilerplate';
+import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
+import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
+import { draftRequest, readDraftText, saveDraftText } from '../workspace/draftFiles';
 import './code-injector.css';
 
 const SourceInjector = lazy(() => import('./SourceInjector'));
 
 type Scope = { repositoryId: number; branch: string };
-type Injection = { path: string; commit: string; source: string; revision: string | null; replacesMarkers: boolean };
+type Injection = { path: string; commit: string; source: string; revision: string | null; replacesMarkers: boolean; document?: DraftFile };
 const unsavedMessage = 'This file has unsaved editor changes. Open it in Code Editor and save your edits as a draft first.';
 
-function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repository?: string }) {
+function BoilerplateGenerator({ scope, repository, independent }: { scope: Scope | null; repository?: string; independent?: boolean }) {
   const [category, setCategory] = useState(defaultSelection.category_key);
   const [page, setPage] = useState(defaultSelection.cms_page_type_key);
   const [discovery, setDiscovery] = useState<HtmlDiscovery | null>(null);
@@ -24,11 +27,14 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [destination, setDestination] = useState<'snippet' | 'injection' | null>(null);
+  const [savedId, setSavedId] = useState('');
   const request = useRef<AbortController | null>(null);
   const { buffers } = useEditBuffers();
   const attributes = identification(category, page);
   const snippet = attributes ? openingTag(attributes) : '';
-  const hasUnsaved = !!scope && !!buffers[JSON.stringify([scope.repositoryId, scope.branch, path])];
+  const hasUnsaved = !independent && !!scope && !!buffers[JSON.stringify([scope.repositoryId, scope.branch, path])];
   const editorTarget = scope && path ? { editorTarget: { ...scope, path } } : undefined;
 
   useEffect(() => () => request.current?.abort(), []);
@@ -85,7 +91,10 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
   function prepare() {
     if (!scope || !path || !discovery || !attributes || hasUnsaved) return;
     void run(async signal => {
-      const { current, draft } = await workspaceRequest({
+      const { current, draft } = independent ? {
+        current: { ...await workspaceRequest({ action: 'file', ...scope, path: path.split('/'), commit: discovery.commit }, signal),
+          blob: '', commit: discovery.commit }, draft: null,
+      } : await workspaceRequest({
         action: 'open_draft', ...scope, path: path.split('/'), commit: discovery.commit,
       }, signal);
       if (signal.aborted) return;
@@ -104,8 +113,31 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
     });
   }
 
+  function prepareDraft(id: string) {
+    if (!attributes) return;
+    setPicking(false);
+    void run(async signal => {
+      const document = await draftRequest({ action: 'fs_read', id }, signal);
+      const base = readDraftText(document).source;
+      const proposed = prepareBoilerplate(base, attributes);
+      if (proposed.source === base) setStatus('This file already has the selected boilerplate.');
+      else setInjection({ ...proposed, path: document.entry.name, document, commit: '', revision: null });
+    });
+  }
+
   function save() {
-    if (!scope || !injection || hasUnsaved) return;
+    if (!injection || hasUnsaved) return;
+    if (independent) {
+      if (!injection.document) setDestination('injection');
+      else void run(async signal => {
+        const result = await saveDraftText(injection.source, { document: injection.document! }, signal);
+        setSavedId(result.entry.id);
+        setInjection(null);
+        setStatus('Draft saved.');
+      });
+      return;
+    }
+    if (!scope) return;
     void run(async signal => {
       const result = await workspaceRequest({
         action: 'save_draft', ...scope, path: injection.path.split('/'), commit: injection.commit,
@@ -114,6 +146,19 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
       if (signal.aborted) return;
       setInjection(null);
       setStatus(result.draft ? 'Draft saved. Review the changes in Source Control.' : 'The proposed source already matches GitHub.');
+    });
+  }
+
+  function saveNew(directory: string | null) {
+    const output = destination === 'snippet' ? snippet : injection?.source;
+    if (!output) return;
+    const name = destination === 'snippet' ? 'boilerplate.html' : injection?.path.split('/').at(-1)!;
+    setDestination(null);
+    void run(async signal => {
+      const result = await saveDraftText(output, { directory, name, mime: 'text/html' }, signal);
+      setSavedId(result.entry.id);
+      setInjection(null);
+      setStatus('Draft saved.');
     });
   }
 
@@ -138,6 +183,13 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
     </div>
     {snippet && <pre aria-label="HTML boilerplate"><code>{snippet}</code></pre>}
     <button type="button" disabled={!snippet || busy || !!injection} onClick={() => void copy()}>Copy</button>
+    {independent && <div className="workspace-actions">
+      <button type="button" disabled={!snippet || busy || !!injection} onClick={() => setDestination('snippet')}>Save boilerplate as draft</button>
+      <button type="button" disabled={!attributes || busy || !!injection} onClick={() => setPicking(true)}>Open draft HTML</button>
+    </div>}
+    {picking && <DraftFilePicker accept={name => /\.html?$/i.test(name)} cancel={() => setPicking(false)}
+      choose={files => prepareDraft(files[0].id)} />}
+    {destination && <DraftDirectoryPicker cancel={() => setDestination(null)} choose={saveNew} />}
     <h3>Repository HTML files</h3>
     {scope ? <p className="boilerplate-scope">{repository} · {scope.branch}</p>
       : <p><Link to="/repositories">Select a repository and branch</Link> to detect files.</p>}
@@ -166,15 +218,16 @@ function BoilerplateGenerator({ scope, repository }: { scope: Scope | null; repo
         <button type="button" disabled={busy || hasUnsaved} onClick={save}>Save Draft</button>
       </div>
     </section>}
-    {busy && <p role="status">Working with the selected repository…</p>}
+    {busy && <p role="status">Processing boilerplate…</p>}
     {error && <p className="workspace-alert" role="alert">{error}</p>}
     {status && <p role="status">{status}</p>}
-    {status.startsWith('Draft saved') && editorTarget &&
+    {status.startsWith('Draft saved') && independent && savedId && <Link to={'/code-editor?draft=' + savedId}>Open in Code Editor</Link>}
+    {status.startsWith('Draft saved') && !independent && editorTarget &&
       <Link to="/code-editor" state={{ editorTarget: { ...editorTarget.editorTarget, review: true } }}>Review in Code Editor</Link>}
   </section>;
 }
 
-export default function CodeInjectorPage() {
+export default function CodeInjectorPage({ independent = false }: { independent?: boolean } = {}) {
   const injector = useMatch('/code-injector/inject');
   const { workspace: { repositories, selection }, saving } = useWorkspace();
   const [expanded, setExpanded] = useState(true);
@@ -198,9 +251,9 @@ export default function CodeInjectorPage() {
       </ModulePanel>
       {injector
         ? <Suspense fallback={<p role="status">Loading injector tools…</p>}>
-          <SourceInjector key={JSON.stringify(scope)} scope={scope} repository={repository?.name} />
+          <SourceInjector key={JSON.stringify(scope)} scope={scope} repository={repository?.name} independent={independent} />
         </Suspense>
-        : <BoilerplateGenerator key={JSON.stringify(scope)} scope={scope} repository={repository?.name} />}
+        : <BoilerplateGenerator key={JSON.stringify(scope)} scope={scope} repository={repository?.name} independent={independent} />}
     </div>
   </div>;
 }

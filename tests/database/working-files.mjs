@@ -33,6 +33,17 @@ try {
   await migration('20261207144915_cms_working_file_lifecycle.sql');
   await migration('20261207145757_cms_working_file_staging.sql');
   await migration('20261207150012_cms_working_file_publication.sql');
+  await db.exec(`
+    alter table cms_commit_reviews add column task_links jsonb not null default '[]', add column picture_links jsonb not null default '[]';
+    create table cms_members(user_id uuid primary key, disabled boolean not null default false,
+      pending_picture uuid, picture_state text, picture_review uuid, approved_picture_url text, picture_comment text);
+    create table cms_task_submissions(id uuid primary key);
+    create table cms_tasks(id text primary key, user_id uuid, submission_id uuid, status text, active_review uuid,
+      commit_sha text, commit_repository text, commit_branch text);
+    create table cms_profile_picture_location(singleton boolean, repository_id bigint, branch text, folder text, public_prefix text);
+    grant select, insert, update on cms_members, cms_task_submissions, cms_tasks, cms_profile_picture_location to service_role;
+  `);
+  await migration('20261207152124_cms_working_business_links.sql');
   await db.exec('set role service_role');
   const value = async (sql, params = []) => Object.values((await db.query(sql, params)).rows[0])[0];
   const create = (parent, name, generation = null) => value('select public.cms_working_create($1,$2,$3)', [parent, name, generation]);
@@ -164,7 +175,38 @@ try {
   await db.query('delete from cms_working_objects where id=$1', [unchanged]);
   assert.equal(await value('select public.cms_working_finish($1,$2,$3)', args), true);
   assert.equal(await value('select count(*) from cms_commit_reviews where id=$1', [reviewId]), 0);
-  console.log('Verified filesystem hierarchy, private access, quota, saves, restore, staging, recursive delete and generation-conditional publication cleanup.');
+  const taskId = 'fixture-task';
+  const submission = '90000000-0000-4000-a000-000000000002';
+  const picture = '90000000-0000-4000-a000-000000000003';
+  const pictureUrl = 'https://example.com/pictures/portrait.webp';
+  await db.query("insert into cms_members(user_id,pending_picture,picture_state) values ($1,$2,'pending')", [actor, picture]);
+  await db.query('insert into cms_task_submissions values ($1)', [submission]);
+  await db.query("insert into cms_tasks(id,user_id,submission_id,status) values ($1,$2,$3,'submitted')", [taskId, actor, submission]);
+  await db.query("insert into cms_profile_picture_location values (true,42,'test','pictures','https://example.com/pictures/')");
+  const pictureGeneration = await upload();
+  const taskGeneration = await upload();
+  const linkedPicture = await value('select cms_working_create_link(null,$1,$2,$3)', ['portrait.webp', pictureGeneration,
+    JSON.stringify({ pictureId: picture, pictureUrl, repositoryId: 42, branch: 'test', path: 'pictures/portrait.webp', digest: 'a'.repeat(64) })]);
+  const linkedTask = await value('select cms_working_create_link(null,$1,$2,$3)', ['task.txt', taskGeneration,
+    JSON.stringify({ submissionId: submission })]);
+  await stage([linkedPicture, linkedTask]);
+  const linkedRows = (await db.query('select * from cms_working_stage where entry_id=any($1::uuid[])', [[linkedPicture, linkedTask]])).rows;
+  const linkedReview = await value(`insert into cms_commit_reviews(user_id,repository_id,repository,branch,head,message,files,claimed,working,task_links,picture_links)
+    values ($1,42,'fixture/site','test',repeat('a',40),'Publish linked files',$2,true,true,$3,$4) returning id`,
+  [actor, JSON.stringify(linkedRows.map(row => ({
+    path: row.entry_id === linkedPicture ? 'pictures/portrait.webp' : row.path, revision: row.revision,
+    working: { entryId: row.entry_id, generation: row.generation, path: row.path, ...(row.entry_id === linkedPicture ? { pictureId: picture } : {}) },
+    file: { size: 5, sha256: 'a'.repeat(64), originalBlob: null },
+  }))), JSON.stringify([{ task: taskId, submission }]), JSON.stringify([{ picture, url: pictureUrl }])]);
+  await db.query('select cms_working_dispatch_linked($1,$2)', [linkedReview, actor]);
+  assert.equal(await value('select status from cms_tasks where id=$1', [taskId]), 'submitted');
+  assert.equal(await value('select picture_state from cms_members where user_id=$1', [actor]), 'pending');
+  await value('select cms_working_record_verified($1,$2,$3)', [linkedReview, actor, 'c'.repeat(40)]);
+  assert.equal(await value('select status from cms_tasks where id=$1', [taskId]), 'completed');
+  assert.equal(await value('select approved_picture_url from cms_members where user_id=$1', [actor]), pictureUrl);
+  assert.equal(await value('select approved_picture_commit from cms_members where user_id=$1', [actor]), 'c'.repeat(40));
+  assert.equal(await value('select count(*) from cms_task_submissions where id=$1', [submission]), 1);
+  console.log('Verified filesystem, publication cleanup, and task and profile business records.');
 } finally {
   await db.close();
 }

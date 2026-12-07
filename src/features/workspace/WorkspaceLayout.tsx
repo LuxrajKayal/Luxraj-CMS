@@ -10,7 +10,9 @@ type WorkspaceContext = {
   refresh(): void;
 };
 
-export function WorkspaceLayout() {
+const disconnected: Workspace = { repositories: [], branches: [], selection: null };
+
+export function WorkspaceLayout({ allowDisconnected = false }: { allowDisconnected?: boolean } = {}) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -56,7 +58,7 @@ export function WorkspaceLayout() {
       {error && <p role="alert">{error}</p>}
       {saving && <p role="status">Saving workspace selection…</p>}
       {!workspace && !error && <p role="status">Loading GitHub workspace…</p>}
-      {workspace && <Outlet context={{ workspace, saving, select, refresh } satisfies WorkspaceContext} />}
+      {(workspace || allowDisconnected) && <Outlet context={{ workspace: workspace ?? disconnected, saving, select, refresh } satisfies WorkspaceContext} />}
     </section>
   );
 }

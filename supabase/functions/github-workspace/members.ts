@@ -475,7 +475,9 @@ export function createMembers(client: SupabaseClient) {
         await remote.checkConnection();
         if (!await deps.isAdmin(actor)) throw new WorkspaceError('forbidden', 403);
         if (JSON.stringify(await deps.pictureLocation()) !== JSON.stringify(location)) throw new WorkspaceError('picture_review_stale', 409);
-        const changed = value(await client.from(profiles).update({ approved_picture_url: publicUrl, picture_state: 'published', picture_comment: '', pending_picture: null })
+        const changed = value(await client.from(profiles).update({ approved_picture_url: publicUrl, picture_state: 'published', picture_comment: '', pending_picture: null,
+          approved_picture_commit: null, approved_picture_digest: null, approved_picture_repo_id: null,
+          approved_picture_branch: null, approved_picture_path: null })
           .eq('user_id',body.userId).eq('disabled',false).eq('picture_state',target.picture_state).is('picture_review',null).select('user_id').maybeSingle());
         if (!changed) throw new WorkspaceError('picture_review_stale', 409);
         return { saved:true };
@@ -496,5 +498,11 @@ export function createMembers(client: SupabaseClient) {
         return await stagePicture(body.userId, body.pictureId, actor, deps, body.filename, body.replaceBlob, body.destinationPath);
     }
   }
-  return { member, admin, pendingPicture, validateSubmission, submissionFileRow };
+  async function approvedPictureProof(userId: string) {
+    if (!validId(userId)) throw bad();
+    return value(await client.from(profiles)
+      .select('approved_picture_url,approved_picture_commit,approved_picture_digest,approved_picture_repo_id,approved_picture_branch,approved_picture_path')
+      .eq('user_id', userId).maybeSingle());
+  }
+  return { member, admin, pendingPicture, validateSubmission, submissionFileRow, approvedPictureProof };
 }

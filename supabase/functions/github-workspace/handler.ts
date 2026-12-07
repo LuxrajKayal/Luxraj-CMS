@@ -13,6 +13,7 @@ import type { createMembers } from './members.ts';
 import type { createNativeApps } from './native-apps.ts';
 import { filePath } from '../_shared/file-bytes.ts';
 import type { DraftPublication } from './draft-publication.ts';
+import type { createDraftFilesystem } from './draft-filesystem.ts';
 
 export interface Dependencies {
   origin: string;
@@ -30,6 +31,7 @@ export interface Dependencies {
   fileDrafts?: FileDrafts;
   filesystem?(body: Record<string, unknown>): Promise<object>;
   draftPublication?: DraftPublication;
+  createWorkingFile?: ReturnType<typeof createDraftFilesystem>['createFile'];
   commits?: CommitReviews;
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
@@ -92,6 +94,39 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (action === 'fs_profile_proof') {
+        if (!members || !isRevision(body.userId)) return json({ error: 'invalid_request' }, 400);
+        const proof = await members.approvedPictureProof(body.userId);
+        if (!proof?.approved_picture_url) throw new WorkspaceError('profile_image_uncommitted', 409);
+        const { approved_picture_url: url, approved_picture_repo_id: repoId, approved_picture_branch: branch,
+          approved_picture_commit: commit, approved_picture_path: path, approved_picture_digest: digest } = proof;
+        if (!commit) return json({ url, sha256: null });
+        if (!positiveId(repoId) || !isBranch(branch) || !isCommit(commit) || typeof path !== 'string' || !filePath(path.split('/'))) {
+          throw new WorkspaceError('file_integrity', 409);
+        }
+        const remote = await deps.openGit();
+        const repo = (await remote.repositories()).find(item => item.id === repoId);
+        if (!repo) throw new WorkspaceError('repository_out_of_scope', 403);
+        const git = await remote.forRepository(repoId);
+        const segments = path.split('/');
+        const published = await git.fileAtCommit(repo, commit, segments);
+        const head = await git.requireBranch(repo, branch);
+        const current = await git.fileTarget(repo, branch, segments, head);
+        if (!published?.blob || current.blob !== published.blob || published.sha256 !== digest) {
+          throw new WorkspaceError('file_integrity', 409);
+        }
+        await remote.checkConnection();
+        return json({ url, sha256: digest });
+      }
+      if (action === 'fs_submission_copy' || action === 'fs_submission_output') {
+        if (!members || !deps.createWorkingFile || !isRevision(body.submissionId) ||
+          (action === 'fs_submission_copy' && !isRevision(body.submissionFileId))) {
+          return json({ error: 'invalid_request' }, 400);
+        }
+        await members.validateSubmission(body.submissionId);
+        if (action === 'fs_submission_copy') await members.submissionFileRow(body.submissionId, body.submissionFileId);
+        return json(await deps.createWorkingFile(body.directory, body.name, body.file, { submissionId: body.submissionId }));
+      }
       if (typeof action === 'string' && action.startsWith('fs_publish_')) {
         const working = deps.draftPublication;
         if (!working) throw new Error('Draft publication unavailable.');

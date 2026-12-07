@@ -62,6 +62,29 @@ export function DraftDirectoryPicker({ choose, cancel, label = 'Use this folder'
   </ModulePanel>;
 }
 
+export function DraftFilePicker({ choose, cancel, multiple = false, accept, busy = false, label = 'Open draft file' }: {
+  choose(files: DraftEntry[]): void; cancel(): void; multiple?: boolean; accept?(name: string): boolean; busy?: boolean; label?: string;
+}) {
+  const [directory, setDirectory] = useState<string | null>(null);
+  const [selection, setSelection] = useState<DraftEntry[]>([]);
+  const { data, error } = useDraftDirectory(directory);
+  return <ModulePanel title={label}>
+    <Breadcrumbs directory={directory} ancestors={data?.ancestors ?? []} onOpen={setDirectory} />
+    {error && <p role="alert">{error}</p>}
+    {!data && !error && <p role="status">Loading draft files…</p>}
+    <ul className="source-tree">{data?.entries.filter(entry => entry.kind === 'folder' || !accept || accept(entry.name)).map(entry =>
+      <li key={entry.id}>{entry.kind === 'folder'
+        ? <button type="button" onClick={() => setDirectory(entry.id)}>{entry.name}</button>
+        : <label><input type="checkbox" disabled={busy} checked={selection.some(item => item.id === entry.id)}
+          onChange={event => setSelection(current => event.target.checked ? multiple ? [...current, entry] : [entry]
+            : current.filter(item => item.id !== entry.id))} /> {entry.name}</label>}</li>)}</ul>
+    <div className="workspace-actions">
+      <button type="button" onClick={() => choose(selection)} disabled={busy || !selection.length}>Open selected drafts</button>
+      <button type="button" onClick={cancel} disabled={busy}>Cancel</button>
+    </div>
+  </ModulePanel>;
+}
+
 type Edit = { kind: 'folder' } | { kind: 'rename' | 'move'; entry: DraftEntry }
   | { kind: 'delete'; ids: string[]; preview: DraftDeletePreview } | { kind: 'restore'; entry: DraftEntry };
 

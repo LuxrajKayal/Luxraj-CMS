@@ -146,7 +146,7 @@ function TaskReview({ task, name, refresh, compact=false }: { task: MemberTask; 
   return <article className="people-item">
     {name && <p>{name}</p>}
     <TaskSummary item={task} />
-    {task.active_review && <p>GitHub review in progress. <Link to={'/source-control?recover=' + task.active_review}>Verify in Source Control</Link></p>}
+    {task.active_review && <p>GitHub review in progress. <Link to={'/source-control/commit?review=' + task.active_review}>Verify in Source Control</Link></p>}
     {confirmation}
     {!task.active_review && !['terminated','completed'].includes(task.status) && <details open={!compact?true:undefined}><summary>Task actions</summary>
       <label>Review comment for {task.id}<textarea maxLength={2000} value={comment} onChange={event => setComment(event.target.value)} /></label>

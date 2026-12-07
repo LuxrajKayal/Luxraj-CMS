@@ -54,6 +54,7 @@ function configure() {
     changes: createChangeSets(client),
     fileDrafts: createFileDrafts(client),
     filesystem,
+    createWorkingFile: filesystem.createFile,
     draftPublication: createDraftPublication(client, filesystem),
     commits: createCommitReviews(client, getCommitLimit, members.validateSubmission),
     members,

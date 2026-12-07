@@ -12,6 +12,8 @@ import type { ProfilePictureLocation } from '../../../supabase/functions/_shared
 import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { Upload, FolderOpen, ExternalLink, Trash2 } from 'lucide-react';
+import { draftRequest } from '../workspace/draftFiles';
+import { verifyPublicPicture } from '../file-manager/profile-proof';
 
 export function AdminAccountPanel({ account, finished, cancelled, standalone=false, accountOnly=false, profileOnly=false }: { account: MemberAccount | null; finished(message: string): void; cancelled?():void; standalone?:boolean; accountOnly?:boolean; profileOnly?:boolean }) {
   const {confirm,confirmation}=usePeopleConfirm();
@@ -179,7 +181,12 @@ export function AdminPicture({account,refreshed,manage=false}:{account:MemberAcc
   }
   async function verify(){
     if(!profile?.approved_picture_url)return;setVerification('Checking…');
-    setVerification(await checkPublicPicture(profile.approved_picture_url)?'Public picture loads successfully.':'Public picture unavailable. Check website deployment.');
+    try {
+      const proof = await draftRequest({ action: 'fs_profile_proof', userId: account.id });
+      const verified = proof.sha256 ? await verifyPublicPicture(proof.url, proof.sha256, AbortSignal.timeout(15000))
+        : await checkPublicPicture(proof.url);
+      setVerification(verified ? 'Public picture loads successfully.' : 'Public picture unavailable. Check website deployment.');
+    } catch (error) { setVerification(workspaceError(error)); }
   }
   const editing=(!manage&&pending&&!profile?.picture_review&&!notice)||operation==='upload';
   return <section className="people-panel picture-workspace">
@@ -192,7 +199,7 @@ export function AdminPicture({account,refreshed,manage=false}:{account:MemberAcc
     {profile?.approved_picture_url&&<div className="picture-public-url"><small>Public URL</small><code>{profile.approved_picture_url}</code><div className="people-toolbar"><a href={profile.approved_picture_url} target="_blank" rel="noreferrer"><ExternalLink size={14}/> Open public picture</a><button disabled={busy} onClick={()=>void verify()}>Verify public picture</button></div>{verification&&<p role="status">{verification}</p>}</div>}
     {profile?.picture_state==='returned'&&<p>Returned: {profile.picture_comment}</p>}
     {manage&&pending&&!profile?.picture_review&&<p>Picture submitted or staged. <Link to={'/pending-reviews?tab=profiles&user='+account.id}>Open picture review</Link> · <Link to="/source-control">Source Control</Link></p>}
-    {profile?.picture_review&&<p>GitHub review in progress. <Link to={'/source-control?recover='+profile.picture_review}>Verify in Source Control</Link></p>}
+    {profile?.picture_review&&<p>GitHub review in progress. <Link to={'/source-control/commit?review='+profile.picture_review}>Verify in Source Control</Link></p>}
     {manage&&!pending&&!profile?.disabled&&!profile?.picture_review&&!operation&&<div className="people-toolbar"><button className="people-primary" onClick={()=>{setOperation('upload');setNotice('');setError('');}}><Upload size={16}/> Upload from device</button><button onClick={()=>{setOperation('existing');setNotice('');setError('');void browse('image');}}><FolderOpen size={16}/> Select from repository</button>{profile?.approved_picture_url&&<button className="people-danger" disabled={busy} onClick={()=>void removePicture()}><Trash2 size={16}/> Remove picture</button>}</div>}
     {operation==='upload'&&<label>Choose WebP picture (15–150 KB)<input type="file" accept="image/webp,.webp" disabled={busy} onChange={e=>{choose(e.target.files?.[0]);e.target.value='';}}/></label>}
     {(editing||operation==='existing')&&<>

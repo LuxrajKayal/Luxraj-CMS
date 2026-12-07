@@ -101,7 +101,7 @@ function AppById({ apps, fallback, children }: { apps: NativeApp[]; fallback: st
   return app ? children(app) : <Navigate to={fallback} replace />;
 }
 
-function AppEngineRoutes({ member, userId }: { member: boolean; userId: string }) {
+function AppEngineRoutes({ member, userId, independent }: { member: boolean; userId: string; independent: boolean }) {
   const navigate = useNavigate();
   const [apps, setApps] = useState<NativeApp[]>();
   const [pending, setPending] = useState(false);
@@ -159,7 +159,7 @@ function AppEngineRoutes({ member, userId }: { member: boolean; userId: string }
   const loading = !apps && !error;
   const waits = (element: ReactNode) => loading || (!apps && error) ? null : element;
   const execution = waits(<AppById apps={available} fallback={launcher}>{app => <AppExecution key={app.id} app={app}
-    back={launcher} member={member} userId={userId} revoke={revoke} />}</AppById>);
+    back={launcher} member={member} userId={userId} revoke={revoke} independent={independent} />}</AppById>);
   const launcherPage = waits(<AppList apps={available} member={member} notice={notice} update={update} remove={remove} />);
 
   return <section className="app-engine" aria-label="App Engine">
@@ -184,8 +184,8 @@ function AppEngineRoutes({ member, userId }: { member: boolean; userId: string }
   </section>;
 }
 
-export default function AppEngine({ member = false }: { member?: boolean }) {
+export default function AppEngine({ member = false, independent = false }: { member?: boolean; independent?: boolean }) {
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
-  return <AppEngineRoutes key={userId} member={member} userId={userId} />;
+  return <AppEngineRoutes key={userId} member={member} userId={userId} independent={independent} />;
 }

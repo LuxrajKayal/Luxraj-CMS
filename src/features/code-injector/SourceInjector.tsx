@@ -8,6 +8,9 @@ import { defaultSelection, pagesFor, websites } from './boilerplate';
 import { compareTemplates, inspectSource, proposeInsertion, readTemplate, type ParsedTemplate } from './code-matching';
 import { InjectionLines } from './InjectionLines';
 import { TemplatePanel } from './TemplatePanel';
+import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
+import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
+import { draftFolderAt, draftRequest, readDraftText, saveDraftText } from '../workspace/draftFiles';
 
 const MonacoDiff = lazy(() => import('../workspace/MonacoViews').then(module => ({ default: module.MonacoDiff })));
 type Scope = { repositoryId: number; branch: string };
@@ -15,12 +18,13 @@ type Target = {
   current: FileVersion; base: string; revision: string | null; offset: number | null;
   decision: 'duplicate' | 'replace' | null; acknowledged: boolean;
   scan: ReturnType<typeof inspectSource>;
+  document?: DraftFile;
 };
 type Proposal = { path: string; target: Target; source: string };
-type SavedResult = { path: string; error?: string };
+type SavedResult = { path: string; error?: string; draftId?: string };
 const isHtml = (path: string) => /\.html?$/i.test(path);
 
-export default function SourceInjector({ scope, repository }: { scope: Scope | null; repository?: string }) {
+export default function SourceInjector({ scope, repository, independent }: { scope: Scope | null; repository?: string; independent?: boolean }) {
   const [mode, setMode] = useState<'selection' | 'universal'>('selection');
   const [category, setCategory] = useState(defaultSelection.category_key);
   const [page, setPage] = useState(defaultSelection.cms_page_type_key);
@@ -36,6 +40,8 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
   const [results, setResults] = useState<SavedResult[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [pickDraft, setPickDraft] = useState(false);
+  const [destination, setDestination] = useState(false);
   const [catalogError, setCatalogError] = useState('');
   const [catalogVersion, setCatalogVersion] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -66,7 +72,24 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
   const shownFiles = files.slice(filePage * 100, (filePage + 1) * 100);
 
   function hasUnsaved(path: string) {
+    if (independent) return false;
     return !!scope && !!buffers[JSON.stringify([scope.repositoryId, scope.branch, path])];
+  }
+
+  function openDrafts(ids: string[]) {
+    setPickDraft(false);
+    setPreview(null);
+    void run('Opening draft sources…', async signal => {
+      for (const id of ids) {
+        const document = await draftRequest({ action: 'fs_read', id }, signal);
+        const base = readDraftText(document).source;
+        const key = 'draft:' + id;
+        const selected: Target = { document, base, scan: inspectSource(document.entry.name, base), revision: null,
+          offset: null, decision: null, acknowledged: false, current: { commit: '', blob: '', source: base } };
+        setTargets(current => ({ ...current, [key]: selected }));
+        setActive(key);
+      }
+    });
   }
 
   function resetFiles() {
@@ -128,8 +151,11 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
       return;
     }
     void run('Loading ' + path + '…', async signal => {
-      const { current, draft } = await workspaceRequest({ action: 'open_draft', ...scope,
-        commit: discovery.commit, path: path.split('/') }, signal);
+      const opened = independent
+        ? { current: { ...await workspaceRequest({ action: 'file', ...scope, commit: discovery.commit, path: path.split('/') }, signal),
+          commit: discovery.commit, blob: '' }, draft: null }
+        : await workspaceRequest({ action: 'open_draft', ...scope, commit: discovery.commit, path: path.split('/') }, signal);
+      const { current, draft } = opened;
       if (signal.aborted) return;
       if (draft && draft.originalBlob !== current.blob) {
         setError(path + ': GitHub changed since this draft began. Resolve the conflict in Code Editor.');
@@ -188,8 +214,13 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
     setActive(proposals[0].path);
   }
 
-  function save() {
-    if (!scope || !preview) return;
+  function save(directory?: string | null) {
+    if ((!scope && !independent) || !preview) return;
+    if (independent && directory === undefined && preview.some(item => !item.target.document)) {
+      setDestination(true);
+      return;
+    }
+    setDestination(false);
     const editorConflict = preview.find(item => hasUnsaved(item.path));
     if (editorConflict) {
       setPreview(null);
@@ -202,9 +233,18 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
       for (const { path, target, source } of preview) {
         if (signal.aborted) return;
         try {
-          await workspaceRequest({ action: 'save_draft', ...scope, path: path.split('/'), commit: target.current.commit,
-            revision: target.revision, source }, signal);
-          saved.push({ path });
+          if (independent) {
+            const parts = path.split('/');
+            const result = await saveDraftText(source, target.document ? { document: target.document } : {
+              directory: await draftFolderAt(directory ?? null, parts.slice(0, -1), signal),
+              name: parts.at(-1)!, mime: 'text/plain',
+            }, signal);
+            saved.push({ path, draftId: result.entry.id });
+          } else if (scope) {
+            await workspaceRequest({ action: 'save_draft', ...scope, path: path.split('/'), commit: target.current.commit,
+              revision: target.revision, source }, signal);
+            saved.push({ path });
+          }
         } catch (error) { saved.push({ path, error: workspaceError(error) }); }
         if (!signal.aborted) setResults([...saved]);
       }
@@ -247,7 +287,10 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
           </select></label>
         </>}
         <button type="button" disabled={!scope || (mode === 'selection' && !page) || !!busy} onClick={detect}>Detect</button>
+        {independent && <button type="button" disabled={!!busy} onClick={() => setPickDraft(true)}>Open draft sources</button>}
       </div>
+      {pickDraft && <DraftFilePicker multiple label="Select source drafts" cancel={() => setPickDraft(false)}
+        choose={files => openDrafts(files.map(file => file.id))} />}
       {discovery && <section aria-label="Detected files">
         <p>{mode === 'selection' ? discovery.files.length + ' matching CMS-identified HTML pages.' : discovery.files.length + ' repository-wide source candidates. Files are checked for readable text when opened.'}</p>
         {unreadable.length > 0 && <details><summary>{unreadable.length} HTML files could not be inspected</summary>
@@ -267,9 +310,10 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
       </section>}
       {targetEntries.length > 0 && <div className="workspace-actions">
         <label>Active source file <select value={active} onChange={event => setActive(event.target.value)}>
-          {targetEntries.map(([path, file]) => <option key={path} value={path}>{path}{file.offset === null ? ' · choose line' : ''}</option>)}
+          {targetEntries.map(([path, file]) => <option key={path} value={path}>{file.document?.entry.name ?? path}{file.offset === null ? ' · choose line' : ''}</option>)}
         </select></label>
-        {scope && <Link to="/code-editor" state={{ editorTarget: { ...scope, path: active } }}>Inspect in Code Editor</Link>}
+        {target?.document ? <Link to={'/code-editor?draft=' + target.document.entry.id}>Inspect in Code Editor</Link>
+          : scope && <Link to="/code-editor" state={{ editorTarget: { ...scope, path: active } }}>Inspect in Code Editor</Link>}
       </div>}
       {target && existing && <>
         {hasUnsaved(active) && <p role="alert">This file has unsaved editor changes. Save them in Code Editor and reopen the target.</p>}
@@ -295,13 +339,14 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
       </>}
       <div className="workspace-actions">
         <button type="button" disabled={!!busy || !targetEntries.length || !selectedTemplates.length} onClick={plan}>Preview insertion</button>
-        {preview && <button type="button" disabled={!!busy} onClick={save}>Save Draft</button>}
+        {preview && <button type="button" disabled={!!busy} onClick={() => save()}>Save Draft</button>}
       </div>
+      {destination && <DraftDirectoryPicker cancel={() => setDestination(false)} choose={save} />}
       {preview && <section aria-label="Insertion preview">
         <h3>Insertion preview</h3>
         <p>{preview.length} files prepared. Choose each file above to inspect its proposed diff.</p>
         {activePreview && <div className="injector-diff"><Suspense fallback={<p role="status">Loading diff…</p>}>
-          <MonacoDiff path={active} original={activePreview.target.base} proposed={activePreview.source} />
+          <MonacoDiff path={activePreview.target.document?.entry.name ?? active} original={activePreview.target.base} proposed={activePreview.source} />
         </Suspense></div>}
       </section>}
       {busy && <p role="status">{busy}</p>}
@@ -309,7 +354,8 @@ export default function SourceInjector({ scope, repository }: { scope: Scope | n
       {results.length > 0 && <section aria-label="Draft results">
         <h3>Draft results</h3>
         <ul>{results.map(item => <li key={item.path}>{item.path} · {item.error ? <span role="alert">{item.error}</span>
-          : <Link to="/code-editor" state={{ editorTarget: { ...scope, path: item.path, review: true } }}>Saved · review in Code Editor</Link>}</li>)}</ul>
+          : item.draftId ? <Link to={'/code-editor?draft=' + item.draftId}>Saved · open in Code Editor</Link>
+            : <Link to="/code-editor" state={{ editorTarget: { ...scope, path: item.path, review: true } }}>Saved · review in Code Editor</Link>}</li>)}</ul>
         {results.some(item => !item.error) && <Link to="/source-control">Open Source Control</Link>}
       </section>}
     </section>

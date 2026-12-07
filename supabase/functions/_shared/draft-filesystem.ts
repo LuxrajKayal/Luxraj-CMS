@@ -27,6 +27,9 @@ export type DraftFilesystemCalls = {
   fs_stat: [{ id: string }, { entry: DraftEntry }];
   fs_mkdir: [{ directory: string | null; name: string }, { entry: DraftEntry }];
   fs_create: [{ directory: string | null; name: string; file: DraftBytes }, DraftFile];
+  fs_submission_copy: [{ directory: string | null; name: string; file: DraftBytes;
+    submissionId: string; submissionFileId: string }, DraftFile];
+  fs_submission_output: [{ directory: string | null; name: string; file: DraftBytes; submissionId: string }, DraftFile];
   fs_save: [{ id: string; file: DraftBytes } & (
     { baseline: DraftBytes; editToken: string } | { replace: true; expected: string }
   ), DraftFile];
@@ -46,6 +49,7 @@ export type DraftFilesystemCalls = {
   fs_publish_reconcile: [DraftCommitScope & { reviewId: string; sha: string }, CommitReceipt];
   fs_publish_cancel: [{ reviewId: string }, { cancelled: boolean }];
   fs_publish_pending: [object, { reviews: PendingDraftCommit[] }];
+  fs_profile_proof: [{ userId: string }, { url: string; sha256: string } | { url: string; sha256: null }];
 };
 
 export type DraftFilesystemAction = keyof DraftFilesystemCalls;
