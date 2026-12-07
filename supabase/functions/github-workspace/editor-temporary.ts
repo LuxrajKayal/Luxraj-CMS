@@ -91,34 +91,30 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
     await git.requireBranch(repository, origin.branch);
     const file = await git.fileAtCommit(repository, origin.commit, origin.path);
     if (!file || file.blob !== origin.blob || file.contents === null) return fail('editor_temp_invalid', 409);
-    const source = await git.atCommit(repository, origin.commit, origin.path);
+    // fileAtCommit already verifies the Git blob digest and bytes. Decode the
+    // same verified payload rather than traversing and downloading it again.
+    const bytes = decodeBytes(file.contents);
+    if (bytes.length > 1024 * 1024) return fail('file_too_large', 422);
+    let source: string;
+    try {
+      if (bytes.includes(0)) return fail('unsupported_file', 422);
+      source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch { return fail('unsupported_file', 422); }
     await remote.checkConnection();
     if (!await isAdmin(actor)) return fail('forbidden', 403);
     return source;
   }
-  async function directory(path: string[]) {
-    let id: string | null = null;
-    for (const name of path) {
-      const list = async () => (await filesystem({ action: 'fs_list', directory: id }) as DraftDirectory).entries.find(item => item.name === name);
-      let entry = await list();
-      if (!entry) {
-        try { entry = await filesystem.createDirectory(id, name); }
-        catch (error) {
-          if (!(error instanceof WorkspaceError) || error.code !== 'file_path_collision') throw error;
-          entry = await list();
-        }
-      }
-      if (!entry || entry.kind !== 'folder') return fail('file_path_collision', 409);
-      id = entry.id;
-    }
-    return id;
+  type VerifiedOriginal = { origin: RepositoryOrigin; source: string };
+  function checkedOriginal(envelope: Envelope, verified: VerifiedOriginal) {
+    if (JSON.stringify(envelope.origin) !== JSON.stringify(verified.origin)) return fail('draft_changed', 409);
+    return verified.source;
   }
-  async function opened(document: DraftFile, actor: string): Promise<EditorTempDocument> {
+  async function opened(document: DraftFile, actor: string, verified?: VerifiedOriginal, savedPath?: string[]): Promise<EditorTempDocument> {
     const envelope = parse(document);
-    const path = await filesystem.entryPath(document.entry.id);
+    const path = savedPath ?? await filesystem.entryPath(document.entry.id);
     if (path[0] !== editorTempRoot || !document.entry.generation) return fail('editor_temp_invalid', 409);
     return { id: document.entry.id, generation: document.entry.generation, path, origin: envelope.origin, source: envelope.source,
-      original: await original(envelope.origin, actor) };
+      original: verified ? checkedOriginal(envelope, verified) : await original(envelope.origin, actor) };
   }
   async function repoScope() {
     const remote = await openGit();
@@ -138,10 +134,10 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
     if (pathFor(envelope.origin).join('/') !== id) return fail('editor_temp_invalid', 409);
     return { ...scope, path, envelope, generation: target.blob };
   }
-  async function repoOpen(id: string, actor: string): Promise<EditorTempDocument> {
+  async function repoOpen(id: string, actor: string, verified?: VerifiedOriginal): Promise<EditorTempDocument> {
     const saved = await repoRead(id);
     return { storage: 'repository', id, generation: saved.generation, path: saved.path, origin: saved.envelope.origin,
-      source: saved.envelope.source, original: await original(saved.envelope.origin, actor) };
+      source: saved.envelope.source, original: verified ? checkedOriginal(saved.envelope, verified) : await original(saved.envelope.origin, actor) };
   }
   async function repoWrite(scope: Awaited<ReturnType<typeof repoScope>>, path: string, actor: string, contents?: string) {
     await scope.remote.checkConnection();
@@ -164,12 +160,17 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
       if (saved.generation !== reference.generation || !matches(saved.envelope, repositoryId, branch, path, blob)) return fail('draft_changed', 409);
       return;
     }
+    await validateDraft(reference, repositoryId, branch, path, blob);
+  }
+  async function validateDraft(reference: EditorTempReference, repositoryId: number, branch: string, path: string, blob: string) {
     if (!uuid(reference.id) || !uuid(reference.generation)) return fail();
     const document = await filesystem.read(reference.id, false);
     const envelope = parse(document);
-    if (document.entry.generation !== reference.generation || envelope.origin.repositoryId !== repositoryId ||
-      envelope.origin.branch !== branch || envelope.origin.path.join('/') !== path || envelope.origin.blob !== blob ||
-      (await filesystem.entryPath(reference.id))[0] !== editorTempRoot) return fail('draft_changed', 409);
+    if (document.entry.generation !== reference.generation || !matches(envelope, repositoryId, branch, path, blob)) return fail('draft_changed', 409);
+    const savedPath = pathFor(envelope.origin);
+    const parent = await filesystem.resolveDirectory(savedPath.slice(0, -1));
+    if (document.entry.parentId !== parent || document.entry.name !== savedPath.at(-1)) return fail('draft_changed', 409);
+    return { document, savedPath };
   }
   return {
     validate,
@@ -216,6 +217,7 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
       if (body.action !== 'editor_temp_save' || !validSource(body.source)) return fail();
       const origin = normalizeOrigin(body.origin);
       const baseline = await original(origin, actor);
+      const verified = { origin, source: baseline };
       if (baseline === body.source) return fail('file_unchanged', 422);
       const envelope: Envelope = { format: 'luxraj-editor-temp-v1', origin, source: body.source };
       const file = await packed(envelope);
@@ -233,16 +235,18 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
         if (generation !== target.blob) {
           await repoWrite(scope, id, actor, file.contents);
         }
-        const saved = await repoOpen(id, actor);
+        const saved = await repoOpen(id, actor, verified);
         if (saved.generation !== generation) return fail('draft_changed', 409);
         return saved;
       }
       let saved: DraftFile;
+      let savedPath = pathFor(origin);
       if (body.existing !== undefined) {
         const reference = body.existing as EditorTempReference;
         if (!reference || !uuid(reference.id) || !uuid(reference.generation)) return fail();
-        await validate(reference, origin.repositoryId, origin.branch, origin.path.join('/'), origin.blob);
-        saved = await filesystem.save({ id: reference.id, replace: true, expected: reference.generation, file });
+        const validated = await validateDraft(reference, origin.repositoryId, origin.branch, origin.path.join('/'), origin.blob);
+        savedPath = validated.savedPath;
+        saved = await filesystem.save({ id: reference.id, replace: true, expected: reference.generation, file }, validated.document);
       } else {
         // Use an unambiguous source-based hierarchy within the selected provider.
         const branch = encodeURIComponent(origin.branch);
@@ -254,7 +258,7 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
         let created: DraftFile | undefined;
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const parent = await directory(folders);
+            const parent = await filesystem.resolveDirectory(folders, true);
             created = await filesystem.createFile(parent, origin.path.at(-1), file);
             break;
           } catch (error) {
@@ -264,7 +268,7 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
         if (!created) return fail('draft_missing', 404);
         saved = created;
       }
-      return opened(saved, actor);
+      return opened(saved, actor, verified, savedPath);
     },
   };
 }

@@ -1,5 +1,5 @@
 import { editorTempMime, editorTempRoot, editorTempRepository, editorTempRepositoryId, editorTempBranch, type EditorTempDocument, type RepositoryOrigin } from '../../../supabase/functions/_shared/editor-temporary';
-import type { DraftFile, DraftDirectory, DraftEntry } from '../../../supabase/functions/_shared/draft-filesystem';
+import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { FileVersion, Repository, Directory } from '../../../supabase/functions/_shared/workspace-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { supportsDraftText } from '../../../supabase/functions/_shared/draft-text';
@@ -25,14 +25,7 @@ export function repositoryDocumentKey(scope: RepositoryScope, path: string[]) {
 
 export async function resolveDraftDirectory(path: string[], signal?: AbortSignal) {
   if (!filePath(path)) throw new Error('invalid_draft_path');
-  let directory: string | null = null;
-  for (const name of path) {
-    const listing: DraftDirectory = await draftRequest({ action: 'fs_list', directory }, signal);
-    const entry = listing.entries.find(item => item.name === name && item.kind === 'folder');
-    if (!entry) throw new Error('draft_missing');
-    directory = entry.id;
-  }
-  return directory;
+  return (await draftRequest({ action: 'fs_list_path', path }, signal)).directory;
 }
 
 export async function listStorage(location: StorageLocation, signal?: AbortSignal): Promise<Directory> {
@@ -41,8 +34,7 @@ export async function listStorage(location: StorageLocation, signal?: AbortSigna
     const { repositoryId, branch } = location.scope;
     return draftRequest({ action: 'fs_publish_tree', repositoryId, branch, directory: location.path }, signal);
   }
-  const directory = await resolveDraftDirectory(location.path, signal);
-  const result = await draftRequest({ action: 'fs_list', directory }, signal);
+  const result = await draftRequest({ action: 'fs_list_path', path: location.path }, signal);
   return { commit: '', entries: result.entries.map(({ name, kind }) => ({ name, kind })) };
 }
 
@@ -67,8 +59,7 @@ export async function openStorageFile(location: StorageLocation, signal?: AbortS
     const version = await workspaceRequest({ action: 'editor_read', repositoryId, branch, path: location.path, commit: listing.commit }, signal);
     return { provider: 'repository', id: repositoryDocumentKey(location.scope, location.path), location, source: version.source, version };
   }
-  const directory = await resolveDraftDirectory(parent, signal);
-  const listing = await draftRequest({ action: 'fs_list', directory }, signal);
+  const listing = await draftRequest({ action: 'fs_list_path', path: parent }, signal);
   const entry = listing.entries.find(item => item.name === location.path.at(-1) && item.kind === 'file');
   if (!entry) throw new Error('draft_missing');
   return openDraftById(entry.id, signal);

@@ -26,7 +26,7 @@ async function fixture(name:string,bytes:Uint8Array<ArrayBuffer>,mime:string){
    if(req.action==='fs_publish_branches')return {branches:['test']};
    if(req.action==='fs_publish_tree')return {commit:head,entries:[{name:'index.html',kind:'file'}]};
    if(req.action==='editor_read')return {source:'<h1>Existing</h1>',blob:'b'.repeat(40),commit:head};
-   if(req.action==='fs_list')return {entries:[],ancestors:[]};
+   if(req.action==='fs_list'||req.action==='fs_list_path')return {entries:[],ancestors:[],directory:null};
    if(req.action==='fs_submission_copy')return {entry:{id:'saved-file'}};
    if(req.action==='tree'||req.action==='file_manager_tree')return {commit:head,entries:[{name:'index.html',kind:'file'}]};
    if(req.action==='open_draft')return {current:{source:'<h1>Existing</h1>',blob:'b'.repeat(40),commit:head},draft:null};

@@ -163,6 +163,30 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
     if (error) databaseError(error);
     return await getEntry(data as string);
   }
+  async function resolveDirectory(path: unknown, createMissing = false): Promise<string | null> {
+    if (!filePath(path)) throw new WorkspaceError('invalid_draft_path', 400);
+    path.forEach(name);
+    if (createMissing && path[0] !== editorTempRoot) throw new WorkspaceError('editor_temp_reserved', 409);
+    if (!path.length) return null;
+    const { data, error } = await client.rpc('cms_working_resolve_directory', {
+      segments: path, create_missing: createMissing,
+    });
+    if (error) databaseError(error);
+    return id(data);
+  }
+  async function listChildren(directory: string | null) {
+    const result = entries.select(entryColumns).order('name').order('id');
+    if (directory) result.eq('parent_id', directory);
+    else result.is('parent_id', null);
+    const files: DraftEntry[] = [];
+    for (let offset = 0;; offset += 500) {
+      const { data, error } = await result.range(offset, offset + 499).returns<EntryRow[]>();
+      if (error) databaseError(error);
+      files.push(...data.map(entry));
+      if (data.length < 500) break;
+    }
+    return files;
+  }
   async function createFile(directoryValue: unknown, entryNameValue: unknown, payload: unknown, link?: WorkingLink) {
     const directory = directoryValue === null ? null : id(directoryValue);
     const entryName = name(entryNameValue);
@@ -178,7 +202,7 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
     }
   }
 
-  async function save(body: Record<string, unknown>) {
+  async function save(body: Record<string, unknown>, validatedCurrent?: Awaited<ReturnType<typeof read>>) {
     const fileId = id(body.id);
     const submitted = await checkedDraftBytes(body.file);
     const baseline = body.replace === true ? null : await checkedDraftBytes(body.baseline);
@@ -192,7 +216,7 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
     }
     await recover();
     for (let attempt = 0; attempt < 16; attempt++) {
-      const current = await read(fileId, false);
+      const current = attempt === 0 && validatedCurrent?.entry.id === fileId ? validatedCurrent : await read(fileId, false);
       if (expected && expected !== current.entry.generation) throw new WorkspaceError('draft_changed', 409);
       let { file, bytes } = submitted;
       if (baseline?.file.sha256 === file.sha256) return current;
@@ -293,17 +317,11 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
           ancestors.unshift(folder);
           current = folder.parentId;
         }
-        const result = entries.select(entryColumns).order('name').order('id');
-        if (directory) result.eq('parent_id', directory);
-        else result.is('parent_id', null);
-        const files: DraftEntry[] = [];
-        for (let offset = 0;; offset += 500) {
-          const { data, error } = await result.range(offset, offset + 499).returns<EntryRow[]>();
-          if (error) databaseError(error);
-          files.push(...data.map(entry));
-          if (data.length < 500) break;
-        }
-        return { entries: files, ancestors };
+        return { entries: await listChildren(directory), ancestors };
+      }
+      case 'fs_list_path': {
+        const directory = await resolveDirectory(body.path);
+        return { directory, entries: await listChildren(directory) };
       }
       case 'fs_read':
         if (body.version !== undefined && body.version !== 'origin' && body.version !== 'legacy') {
@@ -420,5 +438,5 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         throw new WorkspaceError('invalid_request', 400);
     }
   };
-  return Object.assign(request, { read, purge, createFile, save, entryPath, assertNotTemp, deleteExact, createDirectory: async (directory: string | null, entryName: string) => create(directory, name(entryName)) });
+  return Object.assign(request, { read, purge, createFile, save, entryPath, resolveDirectory, assertNotTemp, deleteExact, createDirectory: async (directory: string | null, entryName: string) => create(directory, name(entryName)) });
 }

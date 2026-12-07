@@ -53,13 +53,16 @@ export function UniversalFilePicker({ mode, initial, name, draftOnly, repository
   const repo = repos.find(item => item.id === repositoryId);
   const repositoryName = repo?.name ?? initialScope?.repository ?? '';
   const ready = provider === 'draft' || !!(repo && branch && refs.includes(branch));
+  // The parent passes a freshly constructed path array on each render. Keep
+  // the dependency value stable so busy/status/cursor updates do not reload it.
+  const fixedPathKey = fixedPath?.join('/');
   const loadDirectory = useCallback(async (path: string, signal: AbortSignal) => {
     if (provider === 'repository' && !ready) return Promise.resolve({ commit: '', entries: [] });
     const location: StorageLocation = provider === 'draft' ? { provider, path: path ? path.split('/') : [] }
       : { provider, scope: { repositoryId, repository: repositoryName, branch }, path: path ? path.split('/') : [] };
-    if (editingTemp && fixedPath) {
+    if (editingTemp && fixedPathKey !== undefined) {
       const parts = path ? path.split('/') : [];
-      const expected = fixedPath.slice(0, -1);
+      const expected = fixedPathKey.split('/').slice(0, -1);
       const onTargetPath = parts.every((part, index) => part === expected[index]) && parts.length <= expected.length;
       let result;
       try { result = await listStorage(location, signal); }
@@ -69,7 +72,7 @@ export function UniversalFilePicker({ mode, initial, name, draftOnly, repository
       return result;
     }
     return listStorage(location, signal);
-  }, [provider, repositoryId, repositoryName, branch, ready, editingTemp, fixedPath]);
+  }, [provider, repositoryId, repositoryName, branch, ready, editingTemp, fixedPathKey]);
   const storageLocations = <div className="universal-storage-locations"><h3>Storage locations</h3>
     {!draftOnly && <button type="button" aria-pressed={provider === 'repository'} disabled={busy} onClick={() => {
       setProvider('repository'); setInitialPath(editingTemp ? fixedPath?.slice(0,-1).join('/') ?? '' : ''); setError('');

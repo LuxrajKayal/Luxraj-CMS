@@ -599,7 +599,7 @@ test('File Save uses the common explorer to persist a source-linked temporary ed
     if (input.action === 'load') return alpha;
     if (input.action === 'fs_publish_tree') return tree;
     if (input.action === 'editor_read') return current;
-    if (input.action === 'fs_list') return { entries: [], ancestors: [] };
+    if (input.action === 'fs_list' || input.action === 'fs_list_path') return { entries: [], ancestors: [], directory: null };
     if (input.action === 'fs_stat') return { entry: { generation: 'saved' } };
     if (input.action === 'editor_temp_save') return { id: 'temp-id', generation: 'saved', path: ['.temp','owner','alpha','main','index.html'],
       origin: input.origin, original, source: input.source };
@@ -760,7 +760,7 @@ test('repository Save selects CMS .temp instead of the source repository', async
     if (input.action === 'fs_publish_repositories') return { repositories: [...repositories, cms] };
     if (input.action === 'fs_publish_tree') return input.repositoryId === cms.id ? { commit: tree.commit, entries: [] } : tree;
     if (input.action === 'editor_read') return current;
-    if (input.action === 'fs_list') return { entries: [], ancestors: [] };
+    if (input.action === 'fs_list' || input.action === 'fs_list_path') return { entries: [], ancestors: [], directory: null };
     if (input.action === 'editor_temp_save' || input.action === 'editor_temp_open') return temp;
     throw new Error('Unexpected request: ' + input.action);
   });

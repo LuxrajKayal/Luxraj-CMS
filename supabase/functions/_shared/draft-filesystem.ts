@@ -23,6 +23,7 @@ export type PendingDraftCommit = DraftCommitScope & { id: string; repository: st
 
 export type DraftFilesystemCalls = {
   fs_list: [{ directory: string | null }, DraftDirectory];
+  fs_list_path: [{ path: string[] }, { directory: string | null; entries: DraftEntry[] }];
   fs_read: [{ id: string; version?: 'origin' | 'legacy' }, DraftFile];
   fs_stat: [{ id: string }, { entry: DraftEntry }];
   fs_count: [object, { count: number }];

@@ -14,10 +14,11 @@ Deno.test('CMS repository .temp saves, reopens and deletes only the reviewed gen
   const origin = { repositoryId: sourceRepo.id, repository: sourceRepo.name, branch: 'main', path: ['site','page.html'], commit: 'a'.repeat(40), blob: originalBlob };
   let head = 'b'.repeat(40), saved: string | null = null, blob: string | null = null, writes = 0;
   const path = '.temp/owner/site/main/site/page.html';
+  let originalReads = 0;
   const sourceGit = {
     requireBranch: async () => origin.commit,
-    fileAtCommit: async () => ({ blob: originalBlob, contents: encodeBytes(original) }),
-    atCommit: async () => 'original',
+    fileAtCommit: async () => { originalReads++; return { blob: originalBlob, contents: encodeBytes(original) }; },
+    atCommit: async () => { throw new Error('Redundant GitHub source download'); },
   } as unknown as WorkspaceGit;
   const tempGit = {
     requireBranch: async (_repo: unknown, branch: string) => { assert.equal(branch, editorTempBranch); return head; },
@@ -49,11 +50,14 @@ Deno.test('CMS repository .temp saves, reopens and deletes only the reviewed gen
     },
   }), async () => true);
   const first = await service.handle({ action: 'editor_temp_save', storage: 'repository', origin, source: 'first edit' }, 'owner') as EditorTempDocument;
+  assert.equal(originalReads, 1, 'one verified source download per save');
   assert.equal(first.storage, 'repository'); assert.equal(first.id, path); assert.equal(first.original, 'original');
   assert.equal((await service.handle({ action: 'editor_temp_open', storage: 'repository', id: path }, 'owner') as EditorTempDocument).source, 'first edit');
+  assert.equal(originalReads, 2, 'reopening still validates original source');
   await service.validate(first, sourceRepo.id, 'main', 'site/page.html', originalBlob);
   const newer = await service.handle({ action: 'editor_temp_save', storage: 'repository', origin, source: 'second edit',
     existing: { storage: 'repository', id: first.id, generation: first.generation } }, 'owner') as EditorTempDocument;
+  assert.equal(originalReads, 3, 'subsequent save downloads original once');
   assert.notEqual(first.generation, newer.generation);
   assert.deepEqual(await service.cleanup(first, sourceRepo.id, 'main', 'site/page.html', originalBlob, 'owner'), { retained: true, cleanupPending: false });
   assert.equal(writes, 2);
