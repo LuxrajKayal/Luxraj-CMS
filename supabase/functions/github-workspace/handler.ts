@@ -11,6 +11,7 @@ import { websiteControls, runMaintenance, type createWebsiteStore, type createMa
 import type { MemberRequest } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
 import type { createNativeApps } from './native-apps.ts';
+import type { createDraftFilesystem } from './draft-filesystem.ts';
 
 export interface Dependencies {
   origin: string;
@@ -26,6 +27,7 @@ export interface Dependencies {
   savePreference(userId: string, selection: Selection): Promise<void>;
   changes?: ChangeSets;
   fileDrafts?: FileDrafts;
+  filesystem?: ReturnType<typeof createDraftFilesystem>;
   commits?: CommitReviews;
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
@@ -88,6 +90,10 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (typeof action === 'string' && action.startsWith('fs_')) {
+        if (!deps.filesystem) throw new Error('Draft filesystem unavailable.');
+        return json(await deps.filesystem(body));
+      }
       if (typeof action === 'string' && action.startsWith('people_')) {
         if (!members) throw new Error('Users and Permissions unavailable.');
         const result = await members.admin(body as MemberRequest, userId, memberDeps);

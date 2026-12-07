@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Run with a disposable PGlite installation. The fixture intentionally has no
+// network clients or production credentials.
+const { PGlite } = await import(process.env.LUXRAJ_PGLITE_MODULE
+  ? pathToFileURL(resolve(process.env.LUXRAJ_PGLITE_MODULE)).href
+  : '@electric-sql/pglite');
+const db = new PGlite();
+try {
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create schema auth;
+    create table auth.users(id uuid primary key);
+    create schema storage;
+    create table storage.buckets(id text primary key, name text, public boolean, file_size_limit integer);
+    create table storage.objects(bucket_id text, name text, metadata jsonb, primary key(bucket_id, name));
+    alter table storage.objects enable row level security;
+    grant usage on schema storage to anon, authenticated, service_role;
+    grant select on storage.objects to anon, authenticated, service_role;
+    create policy fixture_allow_read on storage.objects for select using (true);
+  `);
+  const migration = async filename => db.exec(await readFile(new URL('../../supabase/migrations/' + filename, import.meta.url), 'utf8'));
+  await migration('20261120095603_cms_change_set_files.sql');
+  await migration('20261120124323_cms_storage_policy_and_draft_retention.sql');
+  await migration('20261207144518_cms_independent_draft_filesystem.sql');
+  await db.exec('set role service_role');
+  const value = async (sql, params = []) => Object.values((await db.query(sql, params)).rows[0])[0];
+  const create = (parent, name, generation = null) => value('select public.cms_working_create($1,$2,$3)', [parent, name, generation]);
+  const reserve = size => value("select public.cms_working_reserve($1, repeat('a',64), 'text/plain')", [size]);
+  const folder = await create(null, 'Projects');
+  const child = await create(folder, 'Empty');
+  assert.ok(child);
+  await assert.rejects(create(null, 'projects'), /unique constraint/);
+  for (const badName of ['..', 'a/b', 'a\\b', '.git', 'nul.txt', 'trail.']) {
+    await assert.rejects(create(folder, badName), /check constraint/);
+  }
+  const generation = await reserve(5);
+  await assert.rejects(create(folder, 'test.txt', generation), /file_integrity/);
+  await db.exec('reset role');
+  await db.query("insert into storage.objects values ('cms-working-files',$1,'{\"size\":5}')", [generation]);
+  await db.exec('set role service_role');
+  const file = await create(folder, 'test.txt', generation);
+  await assert.rejects(create(file, 'invalid-child'), /draft_missing/);
+  assert.equal(await value('select origin from cms_working_entries where id=$1', [file]), generation);
+  await db.exec('update public.cms_storage_policy set file_limit_mb = 1 where singleton');
+  await reserve(999990);
+  await assert.rejects(reserve(6), /file_limit/);
+  await db.exec('reset role; set role authenticated');
+  assert.equal(await value("select count(*) from storage.objects where bucket_id = 'cms-working-files'"), 0);
+  await assert.rejects(create(null, 'Unauthorized'), /permission denied/);
+  await assert.rejects(value('select count(*) from cms_working_entries'), /permission denied/);
+  console.log('Verified independent filesystem migration, hierarchy, names, private access, byte metadata and quota.');
+} finally {
+  await db.close();
+}

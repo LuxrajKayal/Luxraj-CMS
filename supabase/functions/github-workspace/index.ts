@@ -5,6 +5,7 @@ import { createWorkspaceHandler } from './handler.ts';
 import { createChangeSets } from './change-sets.ts';
 import { createCommitReviews } from './commits.ts';
 import { createFileDrafts } from './file-drafts.ts';
+import { createDraftFilesystem } from './draft-filesystem.ts';
 import { createInjectorStore } from './injector.ts';
 import { createMaintenanceStore, createWebsiteStore } from './website-controls.ts';
 import { createMembers } from './members.ts';
@@ -19,15 +20,11 @@ function env(name: string) {
 
 function configure() {
   const origin = new URL(env('CMS_PUBLIC_URL')).origin;
-  const appId = Number(env('GITHUB_APP_ID'));
-  const ownerId = Number(env('GITHUB_INSTALLATION_OWNER_ID'));
-  if (!positiveId(appId) || !positiveId(ownerId)) throw new Error('Invalid GitHub configuration.');
-  const github = createGitHub(appId, env('GITHUB_APP_PRIVATE_KEY'));
   const client = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 
-  async function connection() {
+  async function connection(appId: number, ownerId: number) {
     const { data, error } = await client.from('cms_github_connection')
       .select('status, installation_id, app_id, owner_id, revision').eq('singleton', true).single();
     if (error) throw error;
@@ -53,6 +50,7 @@ function configure() {
     origin,
     changes: createChangeSets(client),
     fileDrafts: createFileDrafts(client),
+    filesystem: createDraftFilesystem(client),
     commits: createCommitReviews(client, getCommitLimit, members.validateSubmission),
     members,
     nativeApps: createNativeApps(client),
@@ -88,14 +86,19 @@ function configure() {
       return data?.role === 'super_admin';
     },
     async openGit() {
-      const saved = await connection();
+      const appId = Number(Deno.env.get('GITHUB_APP_ID'));
+      const ownerId = Number(Deno.env.get('GITHUB_INSTALLATION_OWNER_ID'));
+      const key = Deno.env.get('GITHUB_APP_PRIVATE_KEY');
+      if (!positiveId(appId) || !positiveId(ownerId) || !key) throw new WorkspaceError('connection_required', 409);
+      const github = createGitHub(appId, key);
+      const saved = await connection(appId, ownerId);
       const installation = await github.installation(saved.installation_id);
       if (!installation?.ready || installation.id !== saved.installation_id ||
           installation.appId !== appId || installation.ownerId !== ownerId) {
         throw new WorkspaceError('connection_required', 409);
       }
       async function checkConnection() {
-        if ((await connection()).revision !== saved.revision) {
+        if ((await connection(appId, ownerId)).revision !== saved.revision) {
           throw new WorkspaceError('connection_changed', 409);
         }
       }
