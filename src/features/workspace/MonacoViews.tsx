@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { editor } from 'monaco-editor';
+import { useEditorTheme } from './EditorTheme';
 import type { EditorPosition } from './EditBuffers';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
@@ -33,6 +34,11 @@ export function MonacoSource({ path, source, readOnly, onChange, initialPosition
   initialPosition?: EditorPosition;
   onPositionChange?(position: EditorPosition): void;
 }) {
+  const theme = useEditorTheme();
+  const monacoTheme = theme === 'dark' ? 'vs-dark' : 'vs';
+  const themeRef = useRef(monacoTheme);
+  themeRef.current = monacoTheme;
+  useEffect(() => { editor.setTheme(monacoTheme); }, [monacoTheme]);
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null);
   const latest = useRef({ source, readOnly, onChange, onPositionChange });
@@ -43,7 +49,7 @@ export function MonacoSource({ path, source, readOnly, onChange, initialPosition
     if (!host.current) return;
     const model = editor.createModel(latest.current.source, language(path));
     const view = editor.create(host.current, {
-      model, theme: 'vs-dark', automaticLayout: true, readOnly: latest.current.readOnly,
+      model, theme: themeRef.current, automaticLayout: true, readOnly: latest.current.readOnly,
       ariaLabel: `Source for ${path}`, minimap: { enabled: false }, links: false,
     });
     if (initialPosition) {
@@ -92,13 +98,18 @@ export function MonacoSource({ path, source, readOnly, onChange, initialPosition
 }
 
 export function MonacoDiff({ path, original, proposed }: { path: string; original: string; proposed: string }) {
+  const theme = useEditorTheme();
+  const monacoTheme = theme === 'dark' ? 'vs-dark' : 'vs';
+  const themeRef = useRef(monacoTheme);
+  themeRef.current = monacoTheme;
+  useEffect(() => { editor.setTheme(monacoTheme); }, [monacoTheme]);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
     const base = editor.createModel(original, language(path));
     const edited = editor.createModel(proposed, language(path));
     const diff = editor.createDiffEditor(host.current, {
-      theme: 'vs-dark', automaticLayout: true, readOnly: true, originalEditable: false,
+      theme: themeRef.current, automaticLayout: true, readOnly: true, originalEditable: false,
       ignoreTrimWhitespace: false, links: false, originalAriaLabel: 'Original source', modifiedAriaLabel: 'Proposed source',
     });
     diff.setModel({ original: base, modified: edited });

@@ -1,3 +1,4 @@
+import { editorTempMime, editorTempRoot, type EditorTempDocument, type RepositoryOrigin } from '../../../supabase/functions/_shared/editor-temporary';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { FileVersion, Repository, Directory } from '../../../supabase/functions/_shared/workspace-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
@@ -10,7 +11,7 @@ export type StorageLocation = { provider: 'repository'; scope: RepositoryScope; 
   { provider: 'draft'; path: string[] };
 export type StorageEntry = StorageLocation & { name: string; kind: 'file' | 'folder'; id?: string };
 export type OpenDocument =
-  | { provider: 'repository'; id: string; location: StorageLocation & { provider: 'repository' }; source: string; version: FileVersion }
+  | { provider: 'repository'; id: string; location: StorageLocation & { provider: 'repository' }; source: string; version: FileVersion; temp?: EditorTempDocument }
   | { provider: 'draft'; id: string; location: StorageLocation & { provider: 'draft' }; source: string; draft: DraftFile };
 
 export const repositories = (signal?: AbortSignal): Promise<{ repositories: Repository[] }> =>
@@ -47,6 +48,7 @@ export async function listStorage(location: StorageLocation, signal?: AbortSigna
 
 export async function openDraftById(id: string, signal?: AbortSignal): Promise<OpenDocument> {
   const draft = await draftRequest({ action: 'fs_read', id }, signal);
+  if (draft.file.mime === editorTempMime) return fromTemp(await workspaceRequest({ action: 'editor_temp_open', id }, signal));
   if (!supportsDraftText(draft.entry.name, draft.file.mime)) throw new Error('draft_text_encoding');
   const parent = await draftRequest({ action: 'fs_list', directory: draft.entry.parentId }, signal);
   const path = [...parent.ancestors.map(item => item.name), draft.entry.name];
@@ -73,4 +75,25 @@ export async function openStorageFile(location: StorageLocation, signal?: AbortS
 export async function saveOpenedDraft(document: Extract<OpenDocument, { provider: 'draft' }>, source: string, signal?: AbortSignal) {
   const draft = await saveDraftText(source, { document: document.draft }, signal);
   return { ...document, draft, source: readDraftText(draft).source };
+}
+
+export type RepositoryDocument = Extract<OpenDocument, { provider: 'repository' }>;
+export function fromTemp(temp: EditorTempDocument): RepositoryDocument {
+  const { repositoryId, repository, branch, path, commit, blob } = temp.origin;
+  const scope = { repositoryId, repository, branch };
+  return { provider: 'repository', id: repositoryDocumentKey(scope, path), location: { provider: 'repository', scope, path },
+    source: temp.source, version: { source: temp.original, commit, blob }, temp };
+}
+export function repositoryOrigin(document: RepositoryDocument): RepositoryOrigin {
+  return { ...document.location.scope, path: document.location.path, commit: document.version.commit, blob: document.version.blob };
+}
+export function tempPath(document: RepositoryDocument) {
+  return document.temp?.path ?? [editorTempRoot, ...document.location.scope.repository.split('/'),
+    encodeURIComponent(document.location.scope.branch), ...document.location.path];
+}
+export async function saveRepositoryTemp(document: RepositoryDocument, source: string) {
+  const temp = await workspaceRequest({ action: 'editor_temp_save', origin: repositoryOrigin(document), source,
+    ...(document.temp ? { existing: { id: document.temp.id, generation: document.temp.generation } } : {}) });
+  window.dispatchEvent(new Event('luxraj:draft-files'));
+  return fromTemp(temp);
 }

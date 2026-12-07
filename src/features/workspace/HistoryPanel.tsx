@@ -3,7 +3,7 @@ import type { CommitDetail, CommittedDiff, HistoryPage } from '../../../supabase
 import { workspaceError, workspaceRequest } from './api';
 import { commitGraph } from './commitGraph';
 
-type Scope = { repositoryId: number; branch: string; repository: string };
+type Scope = { repositoryId: number; branch: string; repository: string; explicitScope?: boolean };
 function githubCommitUrl(repository: string, sha: string) {
   return `https://github.com/${repository.split('/').map(encodeURIComponent).join('/')}/commit/${sha}`;
 }
@@ -24,16 +24,16 @@ function GraphRow({ lane, color, edges, width }: ReturnType<typeof commitGraph>[
   </svg>;
 }
 
-function Details({ repositoryId, branch, repository, sha, openFile }: Scope & { sha: string; openFile(file: HistoryFile): void }) {
+function Details({ repositoryId, branch, repository, sha, openFile, explicitScope }: Scope & { sha: string; openFile(file: HistoryFile): void }) {
   const [detail, setDetail] = useState<CommitDetail | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    workspaceRequest({ action: 'commit_detail', repositoryId, branch, sha }, controller.signal)
+    workspaceRequest({ action: explicitScope ? 'editor_commit_detail' : 'commit_detail', repositoryId, branch, sha }, controller.signal)
       .then(result => { if (!controller.signal.aborted) setDetail(result); })
       .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
     return () => controller.abort();
-  }, [repositoryId, branch, sha]);
+  }, [repositoryId, branch, sha, explicitScope]);
   if (!detail) return error
     ? <p role="alert">{error} <a href={githubCommitUrl(repository, sha)} target="_blank" rel="noopener noreferrer">
         View this commit on GitHub</a></p>
@@ -58,7 +58,7 @@ function Details({ repositoryId, branch, repository, sha, openFile }: Scope & { 
   </section>;
 }
 
-export function HistoryPanel({ repositoryId, branch, repository, version, openFile }: Scope & {
+export function HistoryPanel({ repositoryId, branch, repository, version, openFile, explicitScope }: Scope & {
   version: number; openFile(file: HistoryFile): void;
 }) {
   const [history, setHistory] = useState<HistoryPage | null>(null);
@@ -70,7 +70,7 @@ export function HistoryPanel({ repositoryId, branch, repository, version, openFi
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    workspaceRequest({ action: 'history', repositoryId, branch, ...query }, controller.signal)
+    workspaceRequest({ action: explicitScope ? 'editor_history' : 'history', repositoryId, branch, ...query }, controller.signal)
       .then(result => {
         if (!controller.signal.aborted) setHistory(current => query.page === 1 || !current
           ? result : { ...result, refs: current.refs, commits: [...current.commits, ...result.commits] });
@@ -78,7 +78,7 @@ export function HistoryPanel({ repositoryId, branch, repository, version, openFi
       .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [repositoryId, branch, query, version]);
+  }, [repositoryId, branch, query, version, explicitScope]);
   const rows = useMemo(() => commitGraph(history?.commits ?? []), [history]);
   const graphWidth = Math.max(1, ...rows.map(row => row.width));
 
@@ -118,20 +118,20 @@ export function HistoryPanel({ repositoryId, branch, repository, version, openFi
     </ul>
     {history?.next && <button type="button" disabled={loading}
       onClick={() => setQuery({ head: history.head, page: history.next! })}>Load more commits</button>}
-    {selected && <Details key={selected} {...{ repositoryId, branch, repository, openFile }} sha={selected} />}
+    {selected && <Details key={selected} {...{ repositoryId, branch, repository, openFile, explicitScope }} sha={selected} />}
   </section>;
 }
 
-export function HistoryDiff({ repositoryId, branch, repository, file, onBack }: Scope & { file: HistoryFile; onBack(): void }) {
+export function HistoryDiff({ repositoryId, branch, repository, file, onBack, explicitScope }: Scope & { file: HistoryFile; onBack(): void }) {
   const [diff, setDiff] = useState<CommittedDiff | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    workspaceRequest({ action: 'commit_diff', repositoryId, branch, ...file }, controller.signal)
+    workspaceRequest({ action: explicitScope ? 'editor_commit_diff' : 'commit_diff', repositoryId, branch, ...file }, controller.signal)
       .then(result => { if (!controller.signal.aborted) setDiff(result); })
       .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
     return () => controller.abort();
-  }, [repositoryId, branch, file]);
+  }, [repositoryId, branch, file, explicitScope]);
   return <div className="editor-document">
     <div className="workspace-actions editor-file-toolbar">
       <strong>Committed diff · {file.path} · {file.sha.slice(0, 12)}</strong>

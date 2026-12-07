@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../../core/auth/AuthProvider';
+import { emptyEditorSession, hasUnsavedEditorContent, type UnifiedEditorSession } from './editorSession';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 
 export type EditBuffer = { source: string; commit: string; revision: string | null; baseline?: DraftFile };
@@ -21,9 +22,10 @@ type Snapshot = {
   positions: Record<string, EditorPosition>;
   editing: Record<string, boolean>;
   draftLinks: Record<string, string>;
+  unified: UnifiedEditorSession;
 };
 const prefix = 'luxraj-cms-editor-session-v1:';
-const empty = (): Snapshot => ({ buffers: {}, views: {}, positions: {}, editing: {}, draftLinks: {} });
+const empty = (): Snapshot => ({ buffers: {}, views: {}, positions: {}, editing: {}, draftLinks: {}, unified: emptyEditorSession() });
 const storageKey = (userId: string) => prefix + userId;
 
 export function readEditorRecovery(userId: string): Snapshot {
@@ -33,7 +35,8 @@ export function readEditorRecovery(userId: string): Snapshot {
       const object = (field: string) => value[field] && typeof value[field] === 'object' &&
         !Array.isArray(value[field]) ? value[field] : {};
       return { buffers: object('buffers'), views: object('views'),
-        positions: object('positions'), editing: object('editing'), draftLinks: object('draftLinks') };
+        positions: object('positions'), editing: object('editing'), draftLinks: object('draftLinks'),
+        unified: Array.isArray(value.unified?.documents) ? { ...emptyEditorSession(), ...value.unified } : emptyEditorSession() };
     }
   } catch {
     // Session storage might be unavailable or a previous snapshot corrupted.
@@ -54,6 +57,8 @@ const Context = createContext<{
   draftLinks: Snapshot['draftLinks'];
   linkDraft(key: string, id: string | null): void;
   recoveryError: boolean;
+  unified: UnifiedEditorSession;
+  setUnified(update: (current: UnifiedEditorSession) => UnifiedEditorSession): void;
 } | null>(null);
 
 function SessionBuffers({ userId, children }: { userId: string | null; children: ReactNode }) {
@@ -80,7 +85,7 @@ function SessionBuffers({ userId, children }: { userId: string | null; children:
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
       flush();
-      if (Object.keys(latest.current.buffers).length) {
+      if (Object.keys(latest.current.buffers).length || hasUnsavedEditorContent(latest.current.unified)) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -118,10 +123,22 @@ function SessionBuffers({ userId, children }: { userId: string | null; children:
     });
   }, []);
 
+  const setUnified = useCallback((update: (current: UnifiedEditorSession) => UnifiedEditorSession) => {
+    setSnapshot(current => ({ ...current, unified: update(current.unified) }));
+  }, []);
+  // Existing injector/review consumers still recognize an open unsaved editor document.
+  const visibleBuffers = { ...snapshot.buffers };
+  for (const item of snapshot.unified.documents) {
+    if (item.current === item.document.source) continue;
+    const doc = item.document;
+    const key = doc.provider === 'repository' ? JSON.stringify([doc.location.scope.repositoryId, doc.location.scope.branch, doc.location.path.join('/')]) : doc.id;
+    visibleBuffers[key] = { source: item.current, commit: doc.provider === 'repository' ? doc.version.commit : '', revision: null,
+      ...(doc.provider === 'draft' ? { baseline: doc.draft } : {}) };
+  }
   return <Context.Provider value={{
-    buffers: snapshot.buffers, put, remove, views: snapshot.views, putView,
+    buffers: visibleBuffers, put, remove, views: snapshot.views, putView,
     positions: snapshot.positions, putPosition, editing: snapshot.editing, setEditing, draftLinks: snapshot.draftLinks,
-    linkDraft, recoveryError,
+    linkDraft, recoveryError, unified: snapshot.unified, setUnified,
   }}>{children}</Context.Provider>;
 }
 

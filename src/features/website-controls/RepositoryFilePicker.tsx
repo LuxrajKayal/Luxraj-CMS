@@ -20,9 +20,11 @@ type Props = {
   rootLabel?: string;
   confirmationLabel?: string;
   dialogClassName?: string;
+  selectionAllowed?: (path: string) => boolean;
+  fixedFilename?: boolean;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls, storageLocations, rootLabel = 'Repository root', confirmationLabel, dialogClassName }: Props) {
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls, storageLocations, rootLabel = 'Repository root', confirmationLabel, dialogClassName, selectionAllowed, fixedFilename }: Props) {
   const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
@@ -95,6 +97,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
   function selectFile(path: string) {
     if (disabled) return;
     if (isDestination) {
+      if (fixedFilename) return;
       setFilename(path.split('/').at(-1)!);
       setSelected([path]);
     } else setSelected(current => multiple
@@ -109,8 +112,9 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
   const target = join(filename);
   const valid = folderOnly ? !!directory && (!!folder || allowRootFolder) : isDestination ? !!filename && filePath([filename]) && filePath(target.split('/')) && !!directory &&
     !directory.entries.some(entry => entry.kind === 'folder' && entry.name === filename) : selected.length > 0;
+  const allowed = !selectionAllowed || (folderOnly ? selectionAllowed(folder) : isDestination ? selectionAllowed(target) : selected.every(selectionAllowed));
   function confirm() {
-    if (!disabled && valid) void onPick(folderOnly ? [folder] : isDestination ? [target] : selected);
+    if (!disabled && valid && allowed) void onPick(folderOnly ? [folder] : isDestination ? [target] : selected);
   }
   function tree(path: string, depth = 0) {
     const children = cache[path]?.entries.filter(entry => entry.kind === 'folder') ?? [];
@@ -145,7 +149,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       <button type="button" aria-label="Icon view" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 size={17} /></button>
     </div>
     <div className="website-explorer-body">
-      <aside aria-label="Storage and folders">{storageLocations}<h3>Folders</h3>{tree('')}</aside>
+      <aside aria-label={storageLocations ? 'Storage and folders' : 'Repository folders'}>{storageLocations}<h3>Folders</h3>{tree('')}</aside>
       <section aria-label="Files and folders" className="website-explorer-content">
         {hint && <p className="website-hint">{hint}</p>}
         {errorMessage && <p role="alert">{errorMessage}</p>}
@@ -164,7 +168,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
               aria-label={(isFolder ? 'Open folder ' : 'Select file ') + entry.name}
               aria-pressed={isFolder ? undefined : selected.includes(path)}
               onClick={() => isFolder ? navigate(path) : selectFile(path)}
-              onDoubleClick={() => { if (!isFolder && !multiple && !isDestination && !disabled) void onPick([path]); }}>
+              onDoubleClick={() => { if (!isFolder && !multiple && !isDestination && !disabled && (!selectionAllowed || selectionAllowed(path))) void onPick([path]); }}>
               {!isFolder && imageOnly && imageUrl?.(path) && view==='grid' ? <img className="website-image-thumb" src={imageUrl(path)} loading="lazy" alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.style.visibility='hidden';}}/> : <Icon className={isFolder ? 'folder-icon' : ''} size={view === 'grid' ? 34 : 19} />}<span>{entry.name}</span><small>{type}</small>
             </button>;
           })}
@@ -172,11 +176,11 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       </section>
     </div>
     <footer className="website-explorer-footer">
-      {folderOnly ? <div className="website-selected"><strong>Selected folder</strong><span>{folder || '/'}</span></div> : isDestination ? <label>File name <input value={filename} onChange={event => setFilename(event.target.value)} disabled={disabled} /></label> :
+      {folderOnly ? <div className="website-selected"><strong>Selected folder</strong><span>{folder || '/'}</span></div> : isDestination ? <label>File name <input value={filename} onChange={event => setFilename(event.target.value)} disabled={disabled} readOnly={fixedFilename} /></label> :
         <div className="website-selected"><strong>{selected.length} selected</strong>{selected.map(path => <span key={path}>{path}{multiple && <button type="button" disabled={disabled} aria-label={'Remove ' + path} onClick={() => setSelected(current => current.filter(value => value !== path))}><X size={13} /></button>}</span>)}</div>}
       <div className="website-explorer-actions">{onPickDraft && <button type="button" disabled={disabled} onClick={onPickDraft}>Browse drafts</button>}
         <button type="button" disabled={disabled} onClick={onCancel}>Cancel</button>
-        <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{confirmationLabel ?? (folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open')}</button></div>
+        <button type="button" className="website-primary" disabled={!valid || !allowed || disabled} onClick={confirm}>{confirmationLabel ?? (folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open')}</button></div>
     </footer>
   </dialog>, document.body);
 }
