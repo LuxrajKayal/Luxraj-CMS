@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Database, Github } from 'lucide-react';
+import { Database, GitBranch } from 'lucide-react';
 import type { Repository } from '../../../supabase/functions/_shared/workspace-contracts';
 import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
 import { workspaceError } from '../workspace/api';
@@ -71,7 +71,7 @@ export function UniversalFilePicker({ mode, initial, name, draftOnly, repository
   const storageLocations = <div className="universal-storage-locations"><h3>Storage locations</h3>
     {!draftOnly && <button type="button" aria-pressed={provider === 'repository'} disabled={busy} onClick={() => {
       setProvider('repository'); setInitialPath(''); setError('');
-    }}><Github size={16}/>Repository</button>}
+    }}><GitBranch size={16}/>Repository</button>}
     {!repositoryOnly && <button type="button" aria-pressed={provider === 'draft'} disabled={busy} onClick={() => {
       setProvider('draft'); setInitialPath(editingTemp ? fixedPath?.slice(0, -1).join('/') ?? '' : ''); setError('');
     }}><Database size={16}/>Drafts</button>}

@@ -194,7 +194,7 @@ export function EditorSourceControl({ documents, root, theme, enabled, pending, 
     {items.map(item => <div className="commit-file-row" key={item.document.id}>
       <input type="checkbox" aria-label={'Include ' + nameOf(item) + ' in commit'} checked={!excluded.includes(item.document.id)}
         onChange={event => setExcluded(old => event.target.checked ? old.filter(id => id !== item.document.id) : [...old, item.document.id])}/>
-      <button type="button" className="ide-open-row" title={item.document.location.path.join('/')} onClick={() => onDiff(item)}>
+      <button type="button" className="ide-open-row" aria-label={'Inspect changes for ' + nameOf(item)} title={item.document.location.path.join('/')} onClick={() => onDiff(item)}>
         <FileCode2 size={15} className="ide-file-icon"/><span>{nameOf(item)}</span><span className="ide-dirty-mark">M</span>
       </button>
     </div>)}

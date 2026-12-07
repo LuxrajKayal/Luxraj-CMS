@@ -58,10 +58,8 @@ test('submitted JSON opens in the actual Code Editor with Explorer and native co
  fireEvent.change(text,{target:{value:changed}});
  // Open another document through the common file picker, retaining the submission buffer.
  fireEvent.keyDown(window,{key:'o',ctrlKey:true});
- const picker=await screen.findByRole('dialog',{name:'Open File'});
- await waitFor(()=>expect(within(picker).getByRole('button',{name:'Select file index.html'})).toBeTruthy());
- fireEvent.click(within(picker).getByRole('button',{name:'Select file index.html'}));
- fireEvent.click(within(picker).getByRole('button',{name:'Open',exact:true}));
+ fireEvent.click(await screen.findByRole('button',{name:'Select file index.html'}));
+ fireEvent.click(within(screen.getByRole('dialog',{name:'Open File'})).getByRole('button',{name:'Open',exact:true}));
  await waitFor(()=>expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Monaco source'}).value).toBe('<h1>Existing</h1>'));
  fireEvent.click(screen.getByRole('tab',{name:'article.json'}));
  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Monaco source'}).value).toBe(changed);

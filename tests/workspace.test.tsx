@@ -635,7 +635,7 @@ test('left Source Control opens an unsaved diff and returns to the same editor',
   fireEvent.change(editor, { target: { value: 'Unsaved HTML' } });
   const panel = screen.getByRole('button', { name: 'Source Control activity' });
   fireEvent.click(panel);
-  fireEvent.click(await screen.findByRole('button', { name: 'index.html M' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect changes for index.html' }));
   expect((await screen.findByLabelText('Proposed source')).textContent).toBe('Unsaved HTML');
   expect(screen.getByLabelText('Original source').textContent).toBe(original);
   fireEvent.click(screen.getByRole('button', { name: 'Return to editor' }));
