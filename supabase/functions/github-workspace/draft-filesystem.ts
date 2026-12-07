@@ -7,7 +7,7 @@ import { mergeDraftText } from './draft-merge.ts';
 
 type ObjectRow = { id: string; size: number; digest: string; mime: string };
 export type WorkingLink = { submissionId: string } | {
-  pictureId: string; pictureUrl: string; repositoryId: number; branch: string; path: string; digest: string;
+  pictureId: string; pictureUrl: string; repositoryId: number; branch: string; path: string; digest: string; originalBlob?: string | null;
 };
 type EntryRow = {
   id: string; parent_id: string | null; name: string; kind: DraftEntry['kind'];
@@ -251,6 +251,16 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         return await read(id(body.id), body.version === 'legacy');
       case 'fs_stat':
         return { entry: await getEntry(id(body.id)) };
+      case 'fs_count': {
+        const { count, error } = await entries.select('id', { count: 'exact', head: true }).eq('kind', 'file');
+        if (error) databaseError(error);
+        return { count: count ?? 0 };
+      }
+      case 'fs_cutover_status': {
+        const { data, error } = await client.from('cms_working_cutover').select('detached').eq('singleton', true).single();
+        if (error) databaseError(error);
+        return { detached: data.detached as boolean };
+      }
       case 'fs_mkdir':
         return { entry: await create(body.directory === null ? null : id(body.directory), name(body.name)) };
       case 'fs_create':
@@ -279,6 +289,16 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         const { data, error } = await client.rpc('cms_working_delete', {
           root_ids: identifiers(body.ids), expected: preview ? null : body.token,
         });
+        if (error) databaseError(error);
+        return preview ? data : { ...data, cleanupPending: await recover() };
+      }
+      case 'fs_clear_preview':
+      case 'fs_clear': {
+        const preview = body.action === 'fs_clear_preview';
+        if (!preview && (typeof body.token !== 'string' || !/^[a-f0-9]{32}$/.test(body.token))) {
+          throw new WorkspaceError('invalid_request', 400);
+        }
+        const { data, error } = await client.rpc('cms_working_clear', { expected: preview ? null : body.token });
         if (error) databaseError(error);
         return preview ? data : { ...data, cleanupPending: await recover() };
       }

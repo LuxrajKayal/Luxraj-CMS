@@ -504,5 +504,17 @@ export function createMembers(client: SupabaseClient) {
       .select('approved_picture_url,approved_picture_commit,approved_picture_digest,approved_picture_repo_id,approved_picture_branch,approved_picture_path')
       .eq('user_id', userId).maybeSingle());
   }
-  return { member, admin, pendingPicture, validateSubmission, submissionFileRow, approvedPictureProof };
+  async function legacyPictureProof(url: string) {
+    return value(await client.from('cms_change_set_files')
+      .select('repository_id,branch,path,committed_sha,file_digest').eq('picture_url', url)
+      .not('committed_sha', 'is', null).order('updated_at', { ascending: false }).limit(1).maybeSingle());
+  }
+  async function keepPictureProof(userId: string, url: string, proof: {
+    repositoryId: number; branch: string; path: string; commit: string; sha256: string;
+  }) {
+    value(await client.from(profiles).update({ approved_picture_commit: proof.commit, approved_picture_digest: proof.sha256,
+      approved_picture_repo_id: proof.repositoryId, approved_picture_branch: proof.branch, approved_picture_path: proof.path })
+      .eq('user_id', userId).eq('approved_picture_url', url).is('approved_picture_commit', null));
+  }
+  return { member, admin, pendingPicture, validateSubmission, submissionFileRow, approvedPictureProof, legacyPictureProof, keepPictureProof };
 }

@@ -326,16 +326,22 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
         retained, fileCount: review.files.length, reviewId: id };
     },
     async release(input, id) {
-      const report = await client.from(table).select('repository,head,task_links,picture_links')
-        .match(keys(input.scope)).eq('id', id).eq('working', false).eq('claimed', true).is('commit_sha', null)
-        .lt('claimed_at', new Date(Date.now() - 10 * 60 * 1000).toISOString()).maybeSingle();
+      const query = client.from(table).select('repository,head,task_links,picture_links')
+        .match(keys(input.scope)).eq('id', id).eq('working', !!input.working).eq('claimed', true).is('commit_sha', null)
+        .lt('claimed_at', new Date(Date.now() - 10 * 60 * 1000).toISOString());
+      if (input.working) query.eq('working_dispatched', true);
+      const report = await query.maybeSingle();
       if (report.error) throw report.error;
       const row = report.data as Row | null;
-      if (!row || !linked(row) || row.repository !== input.repository.name ||
+      if (!row || (!input.working && !linked(row)) || row.repository !== input.repository.name ||
           await input.git.requireBranch(input.repository, input.scope.branch) !== row.head) {
         throw new WorkspaceError('commit_release_blocked', 409);
       }
       await input.check();
+      if (input.working) {
+        if (!await input.working.cancel(id, input.scope.userId, true)) throw new WorkspaceError('commit_release_blocked', 409);
+        return { released: true };
+      }
       const release = await client.rpc('cms_release_linked_review', { review_key: id, actor: input.scope.userId });
       if (release.error) throw release.error;
       return { released: true };

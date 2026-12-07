@@ -253,8 +253,18 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
 
 export function DraftExplorerPage() {
   const [search, setSearch] = useSearchParams();
+  const [detached, setDetached] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    draftRequest({ action: 'fs_cutover_status' }, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setDetached(result.detached); }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
   return <div className="module-stack workspace">
-    <ModuleTopbar title="Source Control"><Link to="/source-control/repository-changes">Repository changes</Link></ModuleTopbar>
+    <ModuleTopbar title="Source Control">
+      <Link to="/code-editor/repository">Commit history</Link>
+      {!detached && <Link to="/source-control/repository-changes">Repository-bound drafts</Link>}
+    </ModuleTopbar>
     <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(folder ? { folder } : {})}
       actions={ids => <StageSelection ids={ids} />} />
     <DraftStaging controls={files => <DraftCommitControls files={files} />} />

@@ -9,6 +9,7 @@ type Stage = { revision: string; entry_id: string; path: string; generation: str
 type LinkRow = {
   entry_id: string; submission_id: string | null; picture_id: string | null; picture_url: string | null;
   repository_id: number | null; branch: string | null; path: string | null; digest: string | null;
+  original_blob: string | null; original_blob_pinned: boolean;
 };
 
 export function createDraftPublication(client: SupabaseClient, filesystem: ReturnType<typeof createDraftFilesystem>) {
@@ -27,8 +28,16 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
   return {
     async select(revisions: string[], directory: string[]): Promise<ReviewFile[]> {
       const rows = await candidates(revisions);
+      const pictures = await client.from('cms_working_links').select('entry_id,path').in('entry_id', rows.map(row => row.entry_id))
+        .not('picture_id', 'is', null);
+      if (pictures.error) throw pictures.error;
+      const publishingPaths = new Map(pictures.data.map(row => [row.entry_id, row.path as string]));
       const files = rows.map(item => {
-        const path = [...directory, ...item.path.split('/')];
+        const expected = publishingPaths.get(item.entry_id)?.split('/');
+        if (expected && expected.slice(0, -1).join('/') !== directory.join('/')) {
+          throw new WorkspaceError('invalid_profile_destination', 409);
+        }
+        const path = expected ?? [...directory, ...item.path.split('/')];
         if (!filePath(path)) throw new WorkspaceError('invalid_draft_path', 400);
         return { path: path.join('/'), revision: item.revision,
           working: { entryId: item.entry_id, generation: item.generation, path: item.path } };
@@ -66,6 +75,9 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
         if (association?.picture_id && association.picture_url) {
           if (association.repository_id !== repository.id || association.branch !== branch || association.path !== file.path ||
             association.digest !== origin.file.sha256) throw new WorkspaceError('invalid_profile_destination', 409);
+          if (association.original_blob_pinned && association.original_blob !== remote.blob) {
+            throw new WorkspaceError('commit_file_conflict', 409, { path: file.path });
+          }
           link = { pictureId: association.picture_id, pictureUrl: association.picture_url };
         }
         if (file.file && (file.file.sha256 !== origin.file.sha256 || file.file.size !== origin.file.size)) {
@@ -83,7 +95,7 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
     },
     async dispatch(reviewId: string, userId: string) {
       const { error } = await client.rpc('cms_working_dispatch_linked', { review_id: reviewId, actor_id: userId });
-      if (error && ['draft_changed', 'review_expired', 'task_review_stale', 'picture_review_stale'].includes(error.message)) {
+      if (error && ['draft_changed', 'review_expired', 'task_review_stale', 'picture_review_stale', 'review_in_progress'].includes(error.message)) {
         throw new WorkspaceError(error.message, 409);
       }
       if (error) throw error;
@@ -100,13 +112,7 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
       return { cleanupPending: !!done.error || !done.data, removed };
     },
     async cancel(reviewId: string, userId: string, definitive = false) {
-      if (definitive) {
-        const release = await client.rpc('cms_release_linked_review', { review_key: reviewId, actor: userId });
-        if (release.error) throw release.error;
-      }
-      const query = reviews.delete().eq('id', reviewId).eq('user_id', userId).eq('working', true).is('commit_sha', null);
-      if (!definitive) query.eq('working_dispatched', false);
-      const { data, error } = await query.select('id').maybeSingle();
+      const { data, error } = await client.rpc('cms_working_cancel', { review_id: reviewId, actor_id: userId, definitive });
       if (error) throw error;
       return !!data;
     },

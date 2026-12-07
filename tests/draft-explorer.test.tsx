@@ -35,6 +35,8 @@ test('navigates an empty nested directory, imports by drop, restores Legacy and 
         return Promise.resolve({ files: [] });
       case 'fs_publish_pending':
         return Promise.resolve({ reviews: [] });
+      case 'fs_cutover_status':
+        return Promise.resolve({ detached: false });
       case 'fs_mkdir':
         entries.push(nested);
         notify();

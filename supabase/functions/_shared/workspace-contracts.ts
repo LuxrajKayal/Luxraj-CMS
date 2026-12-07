@@ -126,6 +126,8 @@ export interface StorageUsage {
   fileCeilingMb: number;
   draftTableBytes: number;
   draftContentBytes: number;
+  workingBytes?: number;
+  reservedBytes?: number;
 }
 
 export type WorkspaceRequest =

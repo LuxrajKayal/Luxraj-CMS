@@ -14,6 +14,7 @@ import type { createNativeApps } from './native-apps.ts';
 import { filePath } from '../_shared/file-bytes.ts';
 import type { DraftPublication } from './draft-publication.ts';
 import type { createDraftFilesystem } from './draft-filesystem.ts';
+import { validateFile } from './file-drafts.ts';
 
 export interface Dependencies {
   origin: string;
@@ -80,6 +81,11 @@ export function createWorkspaceHandler(deps: Dependencies) {
       const action = body?.action;
       if (typeof action === 'string' && action.startsWith('native_')) {
         if (!deps.nativeApps) return json({ error: 'unavailable' }, 503);
+        if (body.member !== true && deps.filesystem && (action === 'native_drafts' || action === 'native_draft') &&
+          await deps.isAdmin(userId)) {
+          const status = await deps.filesystem({ action: 'fs_cutover_status' }) as { detached?: boolean };
+          if (status.detached) return json({ error: 'legacy_drafts_retired' }, 410);
+        }
         return json(await deps.nativeApps(body, userId, deps));
       }
       const members = deps.members;
@@ -94,14 +100,38 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (action === 'fs_profile_asset') {
+        if (!deps.createWorkingFile || typeof body.name !== 'string' || !/\.webp$/i.test(body.name) ||
+          !body.file || typeof body.file !== 'object') return json({ error: 'invalid_profile_image' }, 422);
+        await validateFile(body.file, true);
+        return json(await deps.createWorkingFile(body.directory, body.name, body.file));
+      }
+      if (typeof action === 'string' && deps.filesystem &&
+        (['open_draft', 'save_draft', 'file_save', 'review_commit', 'confirm_commit', 'reconcile_commit', 'release_commit',
+          'file_drafts', 'delete_drafts', 'draft_catalog', 'diff'].includes(action) ||
+          (action === 'website_maintenance' && body.mode !== 'controls'))) {
+        const status = await deps.filesystem({ action: 'fs_cutover_status' }) as { detached?: boolean };
+        if (status.detached) {
+          if (action === 'file_drafts') return json({ drafts: [] });
+          if (action === 'draft_catalog') return json({ files: [] });
+          throw new WorkspaceError('legacy_drafts_retired', 410);
+        }
+      }
       if (action === 'fs_profile_proof') {
         if (!members || !isRevision(body.userId)) return json({ error: 'invalid_request' }, 400);
         const proof = await members.approvedPictureProof(body.userId);
         if (!proof?.approved_picture_url) throw new WorkspaceError('profile_image_uncommitted', 409);
-        const { approved_picture_url: url, approved_picture_repo_id: repoId, approved_picture_branch: branch,
+        const { approved_picture_url: url } = proof;
+        let { approved_picture_repo_id: repoId, approved_picture_branch: branch,
           approved_picture_commit: commit, approved_picture_path: path, approved_picture_digest: digest } = proof;
+        const fromLegacy = !commit;
+        if (fromLegacy) {
+          const legacy = await members.legacyPictureProof(url);
+          if (legacy) ({ repository_id: repoId, branch, committed_sha: commit, path, file_digest: digest } = legacy);
+        }
         if (!commit) return json({ url, sha256: null });
-        if (!positiveId(repoId) || !isBranch(branch) || !isCommit(commit) || typeof path !== 'string' || !filePath(path.split('/'))) {
+        if (!positiveId(repoId) || !isBranch(branch) || !isCommit(commit) || typeof path !== 'string' || !filePath(path.split('/')) ||
+          typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
           throw new WorkspaceError('file_integrity', 409);
         }
         const remote = await deps.openGit();
@@ -116,6 +146,7 @@ export function createWorkspaceHandler(deps: Dependencies) {
           throw new WorkspaceError('file_integrity', 409);
         }
         await remote.checkConnection();
+        if (fromLegacy) await members.keepPictureProof(body.userId, url, { repositoryId: repoId, branch, path, commit, sha256: digest });
         return json({ url, sha256: digest });
       }
       if (action === 'fs_submission_copy' || action === 'fs_submission_output') {
@@ -176,6 +207,7 @@ export function createWorkspaceHandler(deps: Dependencies) {
         }
         if (!isRevision(body.reviewId)) return json({ error: 'invalid_request' }, 400);
         if (action === 'fs_publish_reconcile' && isCommit(body.sha)) return json(await commits.reconcile(input, body.reviewId, body.sha));
+        if (action === 'fs_publish_release' && commits.release) return json(await commits.release(input, body.reviewId));
         if (action === 'fs_publish_confirm' && remote.write) return json(await commits.confirm(input, body.reviewId,
           (variables, beforeWrite) => remote.write!(repository.id, variables, async () => {
             await check();
@@ -200,6 +232,10 @@ export function createWorkspaceHandler(deps: Dependencies) {
         const store = deps.maintenance;
         if (!store) throw new Error('Maintenance unavailable.');
         if (action === 'pending_count') {
+          if (deps.filesystem) {
+            const working = await deps.filesystem({ action: 'fs_count' }) as { count: number };
+            return json(working);
+          }
           const selected = await deps.getPreference(userId);
           return json({ count: selected?.branch ? await store.count(userId, selected) : 0 });
         }

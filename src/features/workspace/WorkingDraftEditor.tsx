@@ -37,6 +37,7 @@ export function WorkingDraftEditor({ id, onClose, onMissing, onCopied }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [merged, setMerged] = useState(false);
   const [reload, setReload] = useState(0);
   const baseline = buffer?.baseline ?? opened;
   const generation = baseline?.entry.generation ?? null;
@@ -104,6 +105,7 @@ export function WorkingDraftEditor({ id, onClose, onMissing, onCopied }: {
         setChanged(null);
         setInspection(null);
         setSaved(true);
+        setMerged(result.file.contents !== file.contents);
       }
     } catch (error) { readFailure(error); }
     finally { setBusy(false); }
@@ -131,6 +133,7 @@ export function WorkingDraftEditor({ id, onClose, onMissing, onCopied }: {
       canSave={!!buffer && !missing} canReload={!missing} onToggle={() => setEditing(key, readOnly)}
       onSave={() => void save()} onReload={reopen} onClose={onClose} />
     <p className="ide-document-state" role="status">{busy ? 'Saving draft…' : buffer ? 'Unsaved changes' : saved ? 'Draft saved' : 'Draft Origin'}</p>
+    {merged && !buffer && <p role="status">The saved draft includes changes from another session.</p>}
     {error && <p className="workspace-alert" role="alert">{error}</p>}
     {missing && <div className="workspace-actions">
       <p role="alert">This draft no longer exists.</p>

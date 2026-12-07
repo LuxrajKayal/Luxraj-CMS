@@ -97,7 +97,8 @@ export function StorageManagementPage() {
           </div>
           <p>Draft table, including indexes and PostgreSQL overhead: <strong>{formatMb(usage.draftTableBytes)}</strong>.
             Estimated original and proposed draft text: <strong>{formatMb(usage.draftContentBytes)}</strong>.</p>
-          <p>File Storage usage is estimated from Supabase object metadata. It is separate from drafts. The CMS currently has no upload flow.</p>
+          {usage.workingBytes !== undefined && <p>Working draft Origin and Legacy files use <strong>{formatMb(usage.workingBytes)}</strong>.
+            Upload reservations use <strong>{formatMb(usage.reservedBytes ?? 0)}</strong> of the File Storage allocation.</p>}
           <p>Lowering an allocation keeps existing data. Delete drafts manually in Draft Management when needed.</p>
         </>
       )}

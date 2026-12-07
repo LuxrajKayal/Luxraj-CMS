@@ -11,10 +11,11 @@ import { memberFile, memberOutput } from '../people/memberFiles';
 import { connectSandbox, downloadDestination, outputBatch, type ExecutionMode, type NativeFileRequest, type GeneratedOutput } from './bridge';
 import { RepositoryFilePicker } from './RepositoryFilePicker';
 import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
-import { draftFolderAt, draftRequest, packDraft, writeDraftFile } from '../workspace/draftFiles';
+import { draftFolderAt, draftRequest, packDraft, updateDraftFromOutput, writeDraftFile } from '../workspace/draftFiles';
+import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { acceptsType, unpackFile } from '../app-engine/native-client';
 
-type Output = GeneratedOutput & { id: string; status?: 'saved' | string };
+type Output = GeneratedOutput & { id: string; sourceId?: string; status?: 'saved' | string };
 
 export function ControlRunner({ run, scope, inputs, close, submissionId, realTaskId, privateDrafts, onMemberSave, memberTasks, independent }: {
   run: WebsiteLaunch; scope?: FileScope; inputs: File[]; close(): void; submissionId?: string; realTaskId?: string;
@@ -39,6 +40,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   const [saving, setSaving] = useState(false);
   const [draftInput, setDraftInput] = useState(false);
   const [draftOutput, setDraftOutput] = useState(false);
+  const [draftInputs, setDraftInputs] = useState<DraftFile[]>([]);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -207,29 +209,33 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
     try {
       if (native && !native.multiple && ids.length !== 1) throw new Error('Select one file.');
       const selected: File[] = [];
+      const opened: DraftFile[] = [];
       for (const id of ids) {
         const input = await draftRequest({ action: 'fs_read', id }, request.current?.signal);
         const file = await unpackFile(input.entry.name, input.file);
         if (!acceptsType(file.name, native?.accept ?? '', file.type)) throw new Error('Select files of the requested type.');
         selected.push(file);
+        opened.push(input);
       }
       if (native && nativeRequestRef.current === native) {
         port.current?.send({ type: 'native-files', id: native.id, files: selected });
         nativeRequestRef.current = null;
         setNativeRequest(null);
       } else if (!native) setFiles(current => [...current, ...selected]);
+      setDraftInputs(current => [...current.filter(item => !ids.includes(item.entry.id)), ...opened]);
       setDraftInput(false);
     } catch (failure) { setError(workspaceError(failure)); }
     finally { setReading(false); }
   }
   async function saveDrafts(folder?: string | null) {
     if (saving || !unsaved || modeRef.current !== 'internal') return;
-    if (independent && scope && folder === undefined) { setDraftOutput(true); return; }
-    setDraftOutput(false);
     const pending = outputs.filter(output => output.status !== 'saved');
-    const normalized = pending.map(output => output.destination.normalize('NFC').toLowerCase());
-    if (scope && (new Set(normalized).size !== pending.length ||
-        pending.some(output => !output.destination || !filePath(output.destination.split('/'))))) {
+    const newFiles = pending.filter(output => !output.sourceId);
+    if (independent && scope && folder === undefined && newFiles.length) { setDraftOutput(true); return; }
+    setDraftOutput(false);
+    const normalized = newFiles.map(output => output.destination.normalize('NFC').toLowerCase());
+    if (scope && (new Set(normalized).size !== newFiles.length ||
+        newFiles.some(output => !output.destination || !filePath(output.destination.split('/'))))) {
       setError('Enter a valid, different repository destination for each output.');
       return;
     }
@@ -247,7 +253,12 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           if (!signal?.aborted) onMemberSave?.();
         } else if (independent) {
           const path = output.destination.split('/');
-          if (submissionId) {
+          if (output.sourceId) {
+            const baseline = draftInputs.find(input => input.entry.id === output.sourceId);
+            if (!baseline) throw new Error('draft_baseline_invalid');
+            const result = await updateDraftFromOutput(baseline, output.blob, signal);
+            setDraftInputs(current => current.map(input => input.entry.id === result.entry.id ? result : input));
+          } else if (submissionId) {
             const file = await packDraft(new Uint8Array(await output.blob.arrayBuffer()), output.blob.type);
             const directory = await draftFolderAt(folder ?? null, path.slice(0, -1), signal);
             await draftRequest({ action: 'fs_submission_output', directory, name: path.at(-1)!, file, submissionId }, signal);
@@ -317,11 +328,20 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           {outputs.map(item => <div className="website-output" key={item.id}>
             <div className="website-output-name"><FileIcon size={19} /><strong>{item.name}</strong></div>
             <small>{item.blob.size.toLocaleString()} bytes · {item.status === 'saved' ? 'Draft saved' : 'Not staged'}</small>
-            {scope && <label>{independent ? 'Draft path for ' : 'Destination for '}{item.name}
+            {scope && (!independent || !item.sourceId) && <label>{independent ? 'Draft path for ' : 'Destination for '}{item.name}
               <input value={item.destination} disabled={saving || item.status === 'saved'} onChange={event => {
                 const destination = event.target.value;
                 setOutputs(current => current.map(value => value.id === item.id ? { ...value, destination, status: undefined } : value));
               }} />
+            </label>}
+            {scope && independent && !submissionId && !!draftInputs.length && <label>Save destination for {item.name}
+              <select disabled={saving || item.status === 'saved'} value={item.sourceId ?? ''} onChange={event => {
+                const sourceId = event.target.value;
+                setOutputs(current => current.map(output => output.id === item.id ? { ...output, sourceId } : output));
+              }}>
+                <option value="">New working draft</option>
+                {draftInputs.map(input => <option key={input.entry.id} value={input.entry.id}>Update input draft · {input.entry.name}</option>)}
+              </select>
             </label>}
             <div className="website-output-actions">
               {scope && !independent && <button type="button" disabled={saving || item.status === 'saved'} onClick={() => setDestinationId(item.id)}><FolderOpen size={15} /> Browse</button>}

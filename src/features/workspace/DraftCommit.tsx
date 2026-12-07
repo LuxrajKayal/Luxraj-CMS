@@ -222,6 +222,13 @@ export function RepositoryExplorerPage() {
           branch: pending.branch, reviewId: pending.id, sha: sha.trim().toLowerCase() });
         completed(result, pending, pending.id, pending.repository);
       })}>Verify and clean up drafts</button>
+      {!pending.sha && <button type="button" disabled={busy} onClick={() => {
+        if (!window.confirm('Release this review after checking that the GitHub commit did not happen?')) return;
+        void run(async () => {
+          await draftRequest({ action: 'fs_publish_release', repositoryId: pending.repositoryId, branch: pending.branch, reviewId: pending.id });
+          setPending(null);
+        });
+      }}>Release unchanged review</button>}
     </ModulePanel>}
   </div>;
 }

@@ -10,6 +10,7 @@ import { defaultSelection, identification, openingTag, pagesFor, prepareBoilerpl
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
 import { draftRequest, readDraftText, saveDraftText } from '../workspace/draftFiles';
+import { DraftSourceNotice } from './DraftSourceNotice';
 import './code-injector.css';
 
 const SourceInjector = lazy(() => import('./SourceInjector'));
@@ -211,6 +212,7 @@ function BoilerplateGenerator({ scope, repository, independent }: { scope: Scope
     {injection && <section className="boilerplate-confirm" role="alertdialog" aria-labelledby="boilerplate-confirm-title">
       <h3 id="boilerplate-confirm-title">Save boilerplate draft?</h3>
       <p><strong>{injection.path}</strong> · {repository} · {scope?.branch}</p>
+      {injection.document && <DraftSourceNotice key={injection.document.entry.id} opened={injection.document} />}
       <p>{injection.replacesMarkers ? 'This replaces existing CMS identification attributes in the opening <html> tag.'
         : 'This adds CMS identification attributes to the opening <html> tag.'} GitHub changes only after a separate Source Control commit.</p>
       <div className="workspace-actions">

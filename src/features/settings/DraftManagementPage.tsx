@@ -2,10 +2,36 @@ import { useEffect, useState } from 'react';
 import type { ManagedDraft } from '../../../supabase/functions/_shared/workspace-contracts';
 import { workspaceError, workspaceRequest } from '../workspace/api';
 import { useEditBuffers } from '../workspace/EditBuffers';
+import { DraftExplorer } from '../workspace/DraftExplorer';
+import { draftRequest } from '../workspace/draftFiles';
+import { Link } from 'react-router';
 
 const keyOf = ({ repositoryId, branch, path, revision }: ManagedDraft) => JSON.stringify([repositoryId, branch, path, revision]);
 
-export function DraftManagementPage() {
+export function DraftManagementPage({ independent = false }: { independent?: boolean } = {}) {
+  const [folder, setFolder] = useState<string | null>(null);
+  const [showLegacy, setShowLegacy] = useState(false);
+  const [detached, setDetached] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!independent) return;
+    const controller = new AbortController();
+    draftRequest({ action: 'fs_cutover_status' }, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setDetached(result.detached); }).catch(() => undefined);
+    return () => controller.abort();
+  }, [independent]);
+  if (!independent) return <RepositoryDraftManagement />;
+  return <section aria-labelledby="working-draft-management">
+    <h2 id="working-draft-management">Draft Management</h2>
+    <DraftExplorer directory={folder} onDirectory={setFolder} />
+    <p><Link to="/source-control">Review staged files in Source Control</Link></p>
+    {detached === false && <button type="button" aria-expanded={showLegacy} onClick={() => setShowLegacy(value => !value)}>
+      {showLegacy ? 'Hide repository-bound drafts' : 'Review repository-bound drafts'}
+    </button>}
+    {detached === false && showLegacy && <RepositoryDraftManagement />}
+  </section>;
+}
+
+function RepositoryDraftManagement() {
   const { buffers } = useEditBuffers();
   const [files, setFiles] = useState<ManagedDraft[] | null>(null);
   const [checked, setChecked] = useState<string[]>([]);

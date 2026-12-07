@@ -87,6 +87,7 @@ const errors = {
   draft_merge_complex: 'The concurrent changes are too large to merge in one request. Inspect the current Origin before retrying.',
   draft_baseline_invalid: 'The editing baseline could not be verified. Reopen the draft to retrieve the current Origin.',
   invalid_draft_path: 'Choose a valid file or folder name and destination.',
+  legacy_drafts_retired: 'Repository-bound draft workflows have moved to Draft Explorer.',
   native_pending: 'A publishing operation is awaiting reconciliation. Retry the same operation or reopen Run Apps to check its status.',
   native_conflict: 'The app folder or application record changed. Reopen the app and review the current files before retrying.',
   native_installation: 'The CMS GitHub App must have access to LuxrajKayal/Luxraj-CMS.',

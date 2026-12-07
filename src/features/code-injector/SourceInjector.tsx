@@ -11,6 +11,7 @@ import { TemplatePanel } from './TemplatePanel';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
 import { draftFolderAt, draftRequest, readDraftText, saveDraftText } from '../workspace/draftFiles';
+import { DraftSourceNotice } from './DraftSourceNotice';
 
 const MonacoDiff = lazy(() => import('../workspace/MonacoViews').then(module => ({ default: module.MonacoDiff })));
 type Scope = { repositoryId: number; branch: string };
@@ -316,6 +317,7 @@ export default function SourceInjector({ scope, repository, independent }: { sco
           : scope && <Link to="/code-editor" state={{ editorTarget: { ...scope, path: active } }}>Inspect in Code Editor</Link>}
       </div>}
       {target && existing && <>
+        {target.document && <DraftSourceNotice key={target.document.entry.id} opened={target.document} />}
         {hasUnsaved(active) && <p role="alert">This file has unsaved editor changes. Save them in Code Editor and reopen the target.</p>}
         <InjectionLines key={active} source={target.base} offset={target.offset} disabled={!!busy}
           previewCode={selectedTemplates.map(template => template.source.trimEnd()).join('\n')}

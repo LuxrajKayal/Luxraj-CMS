@@ -281,7 +281,7 @@ function Explorer({ selection, repository, independent }: { selection: Selection
         </div>
         <section className="editor-center" aria-label="Editor workspace">
           <div className="editor-document" hidden={!!diff || !!historyDiff}>
-            {submission&&<div className="ide-submitted-document" hidden={!activeSubmission}><SubmittedDraftEditor key={submissionKey} {...submission} scope={{repositoryId,branch}} onName={setSubmissionName} onClose={()=>{setShowSubmission(false);const next=new URLSearchParams(params);next.delete('submission');next.delete('file');setParams(next,{replace:true});}} onSaved={path=>{setChangesVersion(v=>v+1);setChangesSide('right');setShowChanges(true);setTab('changes');setFocus(false);setDiff(path);}}/></div>}
+            {submission&&<div className="ide-submitted-document" hidden={!activeSubmission}><SubmittedDraftEditor key={submissionKey} {...submission} scope={{repositoryId,branch}} independent={independent} onName={setSubmissionName} onClose={()=>{setShowSubmission(false);const next=new URLSearchParams(params);next.delete('submission');next.delete('file');setParams(next,{replace:true});}} onSaved={path=>{setChangesVersion(v=>v+1);setChangesSide('right');setShowChanges(true);setTab('changes');setFocus(false);setDiff(path);}}/></div>}
             {!activeSubmission&&!file && <div className="ide-empty"><Code2 size={64} strokeWidth={1} aria-hidden="true" /><h2>Start editing</h2><p>Choose an HTML, CSS, or JavaScript file to view its source.</p><button type="button" onClick={() => { setFocus(false); setShowFiles(true); setSearchOpen(false); if (changesSide === 'left') setShowChanges(false); }}>Open file explorer</button></div>}
             {!activeSubmission&&file && commit && <SourceEditor key={JSON.stringify([file, commit])}
               {...{ repositoryId, branch, path: file, commit }} onClose={() => setFile(null)} onSaved={() => setChangesVersion(value => value + 1)} />}
@@ -319,7 +319,7 @@ function Explorer({ selection, repository, independent }: { selection: Selection
           </div>}
           <div role="tabpanel" id={`${tabGroupId}-panel`} aria-labelledby={`${tabGroupId}-${tab}`}>
             {tab === 'changes'
-            ? independent && !submission ? <EditorDraftStaging />
+            ? independent ? <EditorDraftStaging />
               : <ChangedFiles {...{ repositoryId, branch }} version={changesVersion} active={diff} onCommitted={committed} onFiles={onDrafts}
                 onOpen={path => {
                   setHistoryDiff(null);

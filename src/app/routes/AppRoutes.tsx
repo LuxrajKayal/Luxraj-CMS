@@ -119,10 +119,10 @@ export function AppRoutes() {
             <Route index element={githubConnectionEnabled
               ? <GithubSettings />
               : <p>GitHub connection will be available after backend setup.</p>} />
-            <Route path="drafts" element={<DraftManagementPage />} />
+            <Route path="drafts" element={<DraftManagementPage independent />} />
             <Route path="storage" element={<StorageManagementPage />} />
             <Route path="commit-limit" element={<CommitLimitPage />} />
-            <Route path="maintenance" element={<MaintenancePage />} />
+            <Route path="maintenance" element={<MaintenancePage independent />} />
             {githubConnectionEnabled && <Route element={<WorkspaceLayout />}>
               <Route path="profile-picture-location" element={<ProfilePictureLocationPage />} />
             </Route>}

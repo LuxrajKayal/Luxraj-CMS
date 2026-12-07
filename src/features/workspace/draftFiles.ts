@@ -6,7 +6,7 @@ import { draftText, draftTextBytes } from '../../../supabase/functions/_shared/d
 import { invokeWorkspace, pendingChangesEvent } from './api';
 
 export const draftFilesEvent = 'luxraj:draft-files';
-const mutations = new Set(['fs_create', 'fs_submission_copy', 'fs_submission_output', 'fs_mkdir', 'fs_save', 'fs_move', 'fs_restore', 'fs_delete', 'fs_stage', 'fs_unstage',
+const mutations = new Set(['fs_create', 'fs_profile_asset', 'fs_submission_copy', 'fs_submission_output', 'fs_mkdir', 'fs_save', 'fs_move', 'fs_restore', 'fs_delete', 'fs_clear', 'fs_stage', 'fs_unstage',
   'fs_publish_confirm', 'fs_publish_reconcile']);
 
 export async function draftRequest<T extends DraftFilesystemRequest>(body: T, signal?: AbortSignal) {
@@ -78,6 +78,13 @@ export async function writeDraftFile(root: string | null, path: string[], blob: 
   const directory = await draftFolderAt(root, path.slice(0, -1), signal);
   return draftRequest({ action: 'fs_create', directory, name: path.at(-1)!,
     file: await packDraft(new Uint8Array(await blob.arrayBuffer()), blob.type) }, signal);
+}
+
+export async function updateDraftFromOutput(document: DraftFile, blob: Blob, signal?: AbortSignal) {
+  if (!document.editToken) throw new Error('draft_baseline_invalid');
+  if (blob.size > 8 * 1024 * 1024) throw new Error('invalid_file_upload');
+  const file = await packDraft(new Uint8Array(await blob.arrayBuffer()), blob.type || document.file.mime);
+  return draftRequest({ action: 'fs_save', id: document.entry.id, file, baseline: document.file, editToken: document.editToken }, signal);
 }
 
 export function downloadDraft(name: string, file: DraftBytes) {

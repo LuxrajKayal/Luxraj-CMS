@@ -12,7 +12,7 @@ import { verifyPublicPicture } from './profile-proof';
 import {memberFile} from '../people/memberFiles';
 import type {MemberOutput} from '../../../supabase/functions/_shared/member-contracts';
 import { DraftDirectoryPicker } from '../workspace/DraftExplorer';
-import { writeDraftFile } from '../workspace/draftFiles';
+import { draftRequest, packDraft, writeDraftFile } from '../workspace/draftFiles';
 
 type SubmissionImport={submissionId:string;fileId:string;taskId:string;output:MemberOutput};
 type Item = { id: number; file: File; name: string; submission?:SubmissionImport; preview?: { inspected: FileInspection; proposed: FilePayload }; error?: string };
@@ -95,7 +95,7 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, ind
   }
 
   function save(selected: Item[]) {
-    if (independent && !profile && selected.every(item => !item.submission)) { setDraftDestination(selected); return; }
+    if (independent) { setDraftDestination(selected); return; }
     void run('Saving inspected drafts…', async signal => {
       let saved = 0;
       for (const item of selected) {
@@ -133,7 +133,15 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, ind
       for (const item of selected) {
         if (signal.aborted) return;
         try {
-          await writeDraftFile(directory, [item.name], item.file, signal);
+          if (item.submission) {
+            const file = await packDraft(new Uint8Array(await item.file.arrayBuffer()), item.file.type);
+            await draftRequest({ action: 'fs_submission_copy', directory, name: item.name, file,
+              submissionId: item.submission.submissionId, submissionFileId: item.submission.fileId }, signal);
+            onImported(item.submission.submissionId, item.submission.fileId);
+          } else if (profile) {
+            const file = await packDraft(new Uint8Array(await item.file.arrayBuffer()), 'image/webp');
+            await draftRequest({ action: 'fs_profile_asset', directory, name: item.name, file }, signal);
+          } else await writeDraftFile(directory, [item.name], item.file, signal);
           setItems(previous => previous.filter(candidate => candidate.id !== item.id));
           saved++;
         } catch (error) { patch(item.id, { error: workspaceError(error) }); }

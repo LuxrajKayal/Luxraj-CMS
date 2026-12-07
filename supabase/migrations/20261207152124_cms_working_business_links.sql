@@ -14,6 +14,8 @@ create table public.cms_working_links (
   branch text,
   path text,
   digest text,
+  original_blob text,
+  original_blob_pinned boolean not null default false,
   check (
     (submission_id is not null and picture_id is null and picture_url is null and repository_id is null
       and branch is null and path is null and digest is null)
@@ -33,9 +35,10 @@ as $$
 declare new_id uuid;
 begin
   new_id := public.cms_working_create(directory, entry_name, generation);
-  insert into public.cms_working_links(entry_id, submission_id, picture_id, picture_url, repository_id, branch, path, digest)
+  insert into public.cms_working_links(entry_id, submission_id, picture_id, picture_url, repository_id, branch, path, digest,
+    original_blob, original_blob_pinned)
   values (new_id, (link->>'submissionId')::uuid, (link->>'pictureId')::uuid, link->>'pictureUrl',
-    (link->>'repositoryId')::bigint, link->>'branch', link->>'path', link->>'digest');
+    (link->>'repositoryId')::bigint, link->>'branch', link->>'path', link->>'digest', link->>'originalBlob', link ? 'originalBlob');
   return new_id;
 end
 $$;
@@ -49,6 +52,12 @@ begin
   perform pg_advisory_xact_lock(631297403);
   perform public.cms_working_dispatch(review_id, actor_id);
   select * into strict review from public.cms_commit_reviews where id = review_id;
+  if exists (
+    select 1 from public.cms_commit_reviews r,
+      jsonb_array_elements(r.files) previous, jsonb_array_elements(review.files) current
+    where r.id <> review_id and r.working and r.working_dispatched and r.commit_sha is null
+      and previous->>'revision' = current->>'revision'
+  ) then raise exception 'review_in_progress'; end if;
   for link in select * from jsonb_to_recordset(review.task_links) as item(task text, submission uuid) order by task loop
     perform from public.cms_members where user_id = (select user_id from public.cms_tasks where id = link.task)
       and not disabled for share;
@@ -108,10 +117,25 @@ begin
 end
 $$;
 
+create function public.cms_working_cancel(review_id uuid, actor_id uuid, definitive boolean) returns boolean
+language plpgsql security invoker set search_path = ''
+as $$
+begin
+  perform 1 from public.cms_commit_reviews r where id = review_id and user_id = actor_id
+    and working and commit_sha is null and (definitive or not working_dispatched) for update;
+  if not found then return false; end if;
+  if definitive then perform public.cms_release_linked_review(review_id, actor_id); end if;
+  delete from public.cms_commit_reviews where id = review_id;
+  return true;
+end
+$$;
+
 revoke all on function public.cms_working_create_link(uuid, text, uuid, jsonb),
-  public.cms_working_dispatch_linked(uuid, uuid), public.cms_working_record_verified(uuid, uuid, text)
+  public.cms_working_dispatch_linked(uuid, uuid), public.cms_working_record_verified(uuid, uuid, text),
+  public.cms_working_cancel(uuid, uuid, boolean)
   from public, anon, authenticated, service_role;
 grant execute on function public.cms_working_create_link(uuid, text, uuid, jsonb),
-  public.cms_working_dispatch_linked(uuid, uuid), public.cms_working_record_verified(uuid, uuid, text) to service_role;
+  public.cms_working_dispatch_linked(uuid, uuid), public.cms_working_record_verified(uuid, uuid, text),
+  public.cms_working_cancel(uuid, uuid, boolean) to service_role;
 
 commit;

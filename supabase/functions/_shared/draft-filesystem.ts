@@ -25,6 +25,8 @@ export type DraftFilesystemCalls = {
   fs_list: [{ directory: string | null }, DraftDirectory];
   fs_read: [{ id: string; version?: 'origin' | 'legacy' }, DraftFile];
   fs_stat: [{ id: string }, { entry: DraftEntry }];
+  fs_count: [object, { count: number }];
+  fs_cutover_status: [object, { detached: boolean }];
   fs_mkdir: [{ directory: string | null; name: string }, { entry: DraftEntry }];
   fs_create: [{ directory: string | null; name: string; file: DraftBytes }, DraftFile];
   fs_submission_copy: [{ directory: string | null; name: string; file: DraftBytes;
@@ -37,6 +39,8 @@ export type DraftFilesystemCalls = {
   fs_move: [{ id: string; directory: string | null; name: string }, { entry: DraftEntry }];
   fs_delete_preview: [{ ids: string[] }, DraftDeletePreview];
   fs_delete: [{ ids: string[]; token: string }, DraftDeletePreview & { cleanupPending: boolean }];
+  fs_clear_preview: [object, DraftDeletePreview];
+  fs_clear: [{ token: string }, DraftDeletePreview & { cleanupPending: boolean }];
   fs_recover: [{ cancel?: string[] }, { unfinished: string[]; cleanupPending: boolean }];
   fs_stage_list: [object, { files: StagedDraft[] }];
   fs_stage: [{ ids: string[] }, { changed: number }];
@@ -47,9 +51,11 @@ export type DraftFilesystemCalls = {
   fs_publish_review: [DraftCommitScope & { directory: string[]; revisions: string[]; message: string }, CommitReview];
   fs_publish_confirm: [DraftCommitScope & { reviewId: string }, CommitReceipt];
   fs_publish_reconcile: [DraftCommitScope & { reviewId: string; sha: string }, CommitReceipt];
+  fs_publish_release: [DraftCommitScope & { reviewId: string }, { released: true }];
   fs_publish_cancel: [{ reviewId: string }, { cancelled: boolean }];
   fs_publish_pending: [object, { reviews: PendingDraftCommit[] }];
   fs_profile_proof: [{ userId: string }, { url: string; sha256: string } | { url: string; sha256: null }];
+  fs_profile_asset: [{ directory: string | null; name: string; file: DraftBytes }, DraftFile];
 };
 
 export type DraftFilesystemAction = keyof DraftFilesystemCalls;

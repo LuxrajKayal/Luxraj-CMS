@@ -123,7 +123,7 @@ export async function fileManager(body: Record<string, unknown> | null, userId: 
         await validateLink();
         return await deps.createWorkingFile(null, segments.at(-1)!, {
           contents: encodeBytes(payload.bytes), size: payload.size, sha256: payload.sha256, mime: payload.mime,
-        }, { ...link, repositoryId, branch, path: target, digest: payload.sha256 });
+        }, { ...link, repositoryId, branch, path: target, digest: payload.sha256, originalBlob: inspected.blob });
       }
       const draft = await files.save(fileScope, inspected.commit, inspected.blob, payload, async () => {
         if (await git.requireBranch(repository, branch) !== inspected.commit) throw new WorkspaceError('branch_changed', 409);

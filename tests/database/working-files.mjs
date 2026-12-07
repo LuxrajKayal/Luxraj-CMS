@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+import { planDraftTransfers } from '../../scripts/draft-cutover.mjs';
 
 // Run with a disposable PGlite installation. The fixture intentionally has no
 // network clients or production credentials.
@@ -28,6 +30,7 @@ try {
   await migration('20261120095603_cms_change_set_files.sql');
   await migration('20261120124323_cms_storage_policy_and_draft_retention.sql');
   await migration('20261120155510_cms_commit_reviews_and_retained_drafts.sql');
+  await migration('20261123174612_cms_universal_file_drafts.sql');
   await db.exec('alter table cms_commit_reviews add column claimed_at timestamptz; grant update (claimed_at) on cms_commit_reviews to service_role');
   await migration('20261207144518_cms_independent_draft_filesystem.sql');
   await migration('20261207144915_cms_working_file_lifecycle.sql');
@@ -40,10 +43,10 @@ try {
     create table cms_task_submissions(id uuid primary key);
     create table cms_tasks(id text primary key, user_id uuid, submission_id uuid, status text, active_review uuid,
       commit_sha text, commit_repository text, commit_branch text);
-    create table cms_profile_picture_location(singleton boolean, repository_id bigint, branch text, folder text, public_prefix text);
     grant select, insert, update on cms_members, cms_task_submissions, cms_tasks, cms_profile_picture_location to service_role;
   `);
   await migration('20261207152124_cms_working_business_links.sql');
+  await migration('20261207152845_cms_working_cutover.sql');
   await db.exec('set role service_role');
   const value = async (sql, params = []) => Object.values((await db.query(sql, params)).rows[0])[0];
   const create = (parent, name, generation = null) => value('select public.cms_working_create($1,$2,$3)', [parent, name, generation]);
@@ -206,7 +209,45 @@ try {
   assert.equal(await value('select approved_picture_url from cms_members where user_id=$1', [actor]), pictureUrl);
   assert.equal(await value('select approved_picture_commit from cms_members where user_id=$1', [actor]), 'c'.repeat(40));
   assert.equal(await value('select count(*) from cms_task_submissions where id=$1', [submission]), 1);
-  console.log('Verified filesystem, publication cleanup, and task and profile business records.');
+  const textRevision = '90000000-0000-4000-a000-000000000004';
+  const binaryRevision = '90000000-0000-4000-a000-000000000005';
+  const archivedRevision = '90000000-0000-4000-a000-000000000006';
+  const digest = source => createHash('sha256').update(source).digest('hex');
+  const textChecksum = digest('text');
+  const blobKey = actor + '/' + binaryRevision;
+  await db.query(`insert into cms_change_set_files(user_id,repository_id,branch,path,original_commit,original_blob,original_source,proposed_source,revision,committed_sha)
+      values ($1,999,'disconnected/branch','folder/test.txt',repeat('a',40),repeat('b',40),'old','text',$2,null),
+        ($1,999,'disconnected/branch','old.txt',repeat('a',40),repeat('b',40),'old','archived',$3,repeat('c',40))`,
+  [actor, textRevision, archivedRevision]);
+  await db.query(`insert into cms_change_set_files(user_id,repository_id,branch,path,original_commit,original_source,proposed_source,
+      revision,storage_key,file_size,file_digest,mime_hint,file_state)
+      values ($1,999,'disconnected/branch','FOLDER/TEST.txt',repeat('a',40),'','',$2,$3,5,repeat('a',64),'text/plain','saved')`,
+  [actor, binaryRevision, blobKey]);
+  const migrationRows = (await db.query('select * from cms_change_set_files')).rows;
+  const transferPlan = planDraftTransfers(migrationRows);
+  assert.equal(transferPlan.length, 2);
+  assert.deepEqual(planDraftTransfers(migrationRows.toReversed()), transferPlan);
+  assert.notEqual(transferPlan[0].path.join('/').toLowerCase(), transferPlan[1].path.join('/').toLowerCase());
+  assert.equal(transferPlan[0].path[1], 'repository-999');
+  await assert.rejects(db.query('select cms_working_freeze_legacy()'), /legacy_transfer_unverified/);
+  const textGeneration = await value("select cms_working_reserve(4,$1,'text/plain')", [textChecksum]);
+  await db.exec('reset role');
+  await db.query("insert into storage.objects values ('cms-working-files',$1,'{\"size\":4}'), ('cms-file-drafts',$2,'{\"size\":5}')",
+    [textGeneration, blobKey]);
+  await db.exec('set role service_role');
+  const imports = [[textRevision, textGeneration, textChecksum, 'text.txt'], [binaryRevision, await upload(), 'a'.repeat(64), 'binary.txt']];
+  for (const [revision, generation, checksum, name] of imports) {
+    const args = [revision, recreated, name, generation, checksum];
+    const imported = await value('select cms_working_import($1,$2,$3,$4,$5)', args);
+    assert.equal(await value('select cms_working_import($1,$2,$3,$4,$5)', args), imported);
+    assert.equal(await value('select legacy from cms_working_entries where id=$1', [imported]), null);
+    assert.equal(await value('select count(*) from cms_working_stage where entry_id=$1', [imported]), 0);
+  }
+  await db.query('select cms_working_freeze_legacy()');
+  assert.equal(await value('select detached from cms_working_cutover'), true);
+  await assert.rejects(db.query("update cms_change_set_files set proposed_source='late save' where revision=$1", [textRevision]), /legacy_drafts_retired/);
+  assert.equal(await value('select count(*) from cms_change_set_files'), 3);
+  console.log('Verified filesystem lifecycle, linked publishing, and resumable collision-safe transfer of isolated legacy drafts.');
 } finally {
   await db.close();
 }
