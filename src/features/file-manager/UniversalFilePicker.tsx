@@ -1,0 +1,92 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Database, Github } from 'lucide-react';
+import type { Repository } from '../../../supabase/functions/_shared/workspace-contracts';
+import { RepositoryFilePicker } from '../website-controls/RepositoryFilePicker';
+import { workspaceError } from '../workspace/api';
+import { branches, listStorage, repositories, type StorageLocation } from './editorStorage';
+
+type Props = {
+  mode: 'file' | 'folder' | 'save';
+  initial?: StorageLocation;
+  name?: string;
+  draftOnly?: boolean;
+  theme?: 'dark' | 'light';
+  onPick(location: StorageLocation): void | Promise<void>;
+  onCancel(): void;
+};
+
+export function UniversalFilePicker({ mode, initial, name, draftOnly, theme = 'dark', onPick, onCancel }: Props) {
+  const initialScope = initial?.provider === 'repository' ? initial.scope : undefined;
+  const [provider, setProvider] = useState<'draft' | 'repository'>(draftOnly ? 'draft' : initial?.provider ?? 'repository');
+  const [repos, setRepos] = useState<Repository[]>([]);
+  const [repositoryId, setRepositoryId] = useState(initialScope?.repositoryId ?? 0);
+  const [refs, setRefs] = useState<string[]>([]);
+  const [branch, setBranch] = useState(initialScope?.branch ?? '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [initialPath, setInitialPath] = useState(initial?.path.join('/') ?? '');
+  useEffect(() => {
+    if (provider !== 'repository') return;
+    const controller = new AbortController();
+    repositories(controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setRepos(result.repositories);
+      setRepositoryId(id => result.repositories.some(repo => repo.id === id) ? id : result.repositories[0]?.id ?? 0);
+    }).catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
+    return () => controller.abort();
+  }, [provider]);
+  useEffect(() => {
+    if (provider !== 'repository' || !repositoryId) return;
+    const controller = new AbortController();
+    branches(repositoryId, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setRefs(result.branches);
+      setBranch(value => result.branches.includes(value) ? value : result.branches[0] ?? '');
+    }).catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
+    return () => controller.abort();
+  }, [provider, repositoryId]);
+  const repo = repos.find(item => item.id === repositoryId);
+  const repositoryName = repo?.name ?? initialScope?.repository ?? '';
+  const ready = provider === 'draft' || !!(repo && branch && refs.includes(branch));
+  const loadDirectory = useCallback((path: string, signal: AbortSignal) => {
+    if (provider === 'repository' && !ready) return Promise.resolve({ commit: '', entries: [] });
+    return listStorage(provider === 'draft' ? { provider, path: path ? path.split('/') : [] }
+      : { provider, scope: { repositoryId, repository: repositoryName, branch }, path: path ? path.split('/') : [] }, signal);
+  }, [provider, repositoryId, repositoryName, branch, ready]);
+  const storageLocations = <div className="universal-storage-locations"><h3>Storage locations</h3>
+    {!draftOnly && <button type="button" aria-pressed={provider === 'repository'} disabled={busy} onClick={() => {
+      setProvider('repository'); setInitialPath(''); setError('');
+    }}><Github size={16}/>Repository</button>}
+    <button type="button" aria-pressed={provider === 'draft'} disabled={busy} onClick={() => {
+      setProvider('draft'); setInitialPath(''); setError('');
+    }}><Database size={16}/>Drafts</button>
+  </div>;
+  const scopeControls = provider === 'repository' ? <div className="universal-storage-scope">
+    <label>Repository <select value={repositoryId} disabled={busy} onChange={event => {
+      setRepositoryId(Number(event.target.value)); setBranch(''); setRefs([]); setInitialPath(''); setError('');
+    }}><option value={0}>Select repository</option>{repos.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <label>Branch <select value={branch} disabled={busy} onChange={event => { setBranch(event.target.value); setInitialPath(''); }}>
+      <option value="">Select branch</option>{refs.map(ref => <option key={ref}>{ref}</option>)}</select></label>
+  </div> : undefined;
+  return <RepositoryFilePicker key={JSON.stringify([provider, repositoryId, branch, ready])}
+    scope={{ repositoryId, branch: provider === 'draft' ? 'Drafts' : branch }}
+    label={mode === 'file' ? 'Open File' : mode === 'folder' ? 'Open Folder' : 'Save'}
+    repositoryLabel={provider === 'draft' ? 'Draft storage' : repositoryName || 'Repository'}
+    rootLabel={provider === 'draft' ? 'Drafts' : 'Repository root'}
+    dialogClassName={'universal-file-picker theme-' + theme}
+    storageLocations={storageLocations} scopeControls={scopeControls} errorMessage={error || undefined}
+    initialPath={initialPath} folderOnly={mode === 'folder'} allowRootFolder
+    destination={mode === 'save' ? name ?? '' : undefined}
+    confirmationLabel={mode === 'save' ? 'Save' : 'Open'}
+    disabled={busy} loadDirectory={loadDirectory}
+    onCancel={onCancel}
+    onPick={async ([path]) => {
+      if (!ready || path === undefined) return;
+      setBusy(true); setError('');
+      try {
+        await onPick(provider === 'draft' ? { provider, path: path ? path.split('/') : [] }
+          : { provider, scope: { repositoryId, repository: repositoryName, branch }, path: path ? path.split('/') : [] });
+      } catch (failure) { setError(workspaceError(failure)); }
+      finally { setBusy(false); }
+    }} />;
+}

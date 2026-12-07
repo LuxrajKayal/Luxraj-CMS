@@ -13,6 +13,8 @@ import type {
 export type { Directory, Repository, Selection, TreeEntry, Workspace } from '../../../supabase/functions/_shared/workspace-contracts';
 
 type Responses = {
+  editor_read: import('../../../supabase/functions/_shared/workspace-contracts').FileVersion;
+  editor_history: HistoryPage; editor_commit_detail: CommitDetail; editor_commit_diff: CommittedDiff;
   load: Workspace; select: Workspace; tree: Directory; file: SourceFile;
   discover_html: HtmlDiscovery;
   discover_sources: HtmlDiscovery; scan_injector_html: InjectorHtmlMatches;

@@ -16,9 +16,13 @@ type Props = {
   initialSelection?: string[];
   acceptsFile?: (name: string) => boolean;
   scopeControls?: ReactNode;
+  storageLocations?: ReactNode;
+  rootLabel?: string;
+  confirmationLabel?: string;
+  dialogClassName?: string;
 };
 
-export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls }: Props) {
+export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destination, initialPath, folderOnly, imageOnly, imageUrl, hint, errorMessage, disabled, onPick, onCancel, loadDirectory, repositoryLabel, onPickDraft, allowRootFolder, initialSelection, acceptsFile, scopeControls, storageLocations, rootLabel = 'Repository root', confirmationLabel, dialogClassName }: Props) {
   const initialFolder = initialPath ?? destination?.split('/').slice(0, -1).join('/') ?? '';
   const [folder, setFolder] = useState(filePath(initialFolder ? initialFolder.split('/') : []) ? initialFolder : '');
   const [cache, setCache] = useState<Record<string, Directory>>({});
@@ -113,18 +117,18 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
     const open = expanded.has(path);
     return <div key={path} className="website-tree-node">
       <div className={'website-tree-row' + (folder === path ? ' is-selected' : '')} style={{ paddingInlineStart: depth * 12 }}>
-        <button type="button" aria-label={(open ? 'Collapse ' : 'Expand ') + (path || 'Repository root')} aria-expanded={open}
+        <button type="button" aria-label={(open ? 'Collapse ' : 'Expand ') + (path || rootLabel)} aria-expanded={open}
           disabled={disabled} onClick={() => {
             if (open) setExpanded(current => { const next = new Set(current); next.delete(path); return next; });
             else navigate(path);
           }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
-        <button type="button" disabled={disabled} onClick={() => navigate(path)}>{open ? <FolderOpen size={16} /> : <Folder size={16} />}{path.split('/').at(-1) || 'Repository root'}</button>
+        <button type="button" disabled={disabled} onClick={() => navigate(path)}>{open ? <FolderOpen size={16} /> : <Folder size={16} />}{path.split('/').at(-1) || rootLabel}</button>
       </div>
       {open && children.map(child => tree(path ? path + '/' + child.name : child.name, depth + 1))}
     </div>;
   }
 
-  return createPortal(<dialog className="website-explorer" ref={dialog} aria-label={label}>
+  return createPortal(<dialog className={"website-explorer" + (dialogClassName ? " " + dialogClassName : "")} ref={dialog} aria-label={label}>
     <header className="website-explorer-header"><FolderOpen size={22} /><div><h2>{label}</h2><small>{repositoryLabel ?? 'Repository workspace'} · {branch}</small></div>
       <button type="button" className="website-icon-button" disabled={disabled} aria-label="Close file explorer" onClick={onCancel}><X size={20} /></button>
     </header>
@@ -141,7 +145,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
       <button type="button" aria-label="Icon view" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><Grid2X2 size={17} /></button>
     </div>
     <div className="website-explorer-body">
-      <aside aria-label="Repository folders"><h3>Folders</h3>{tree('')}</aside>
+      <aside aria-label="Storage and folders">{storageLocations}<h3>Folders</h3>{tree('')}</aside>
       <section aria-label="Files and folders" className="website-explorer-content">
         {hint && <p className="website-hint">{hint}</p>}
         {errorMessage && <p role="alert">{errorMessage}</p>}
@@ -172,7 +176,7 @@ export function RepositoryFilePicker({ scope, label, htmlOnly, multiple, destina
         <div className="website-selected"><strong>{selected.length} selected</strong>{selected.map(path => <span key={path}>{path}{multiple && <button type="button" disabled={disabled} aria-label={'Remove ' + path} onClick={() => setSelected(current => current.filter(value => value !== path))}><X size={13} /></button>}</span>)}</div>}
       <div className="website-explorer-actions">{onPickDraft && <button type="button" disabled={disabled} onClick={onPickDraft}>Browse drafts</button>}
         <button type="button" disabled={disabled} onClick={onCancel}>Cancel</button>
-        <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open'}</button></div>
+        <button type="button" className="website-primary" disabled={!valid || disabled} onClick={confirm}>{confirmationLabel ?? (folderOnly ? 'Select folder' : isDestination ? 'Use destination' : imageOnly ? 'Select picture' : 'Open')}</button></div>
     </footer>
   </dialog>, document.body);
 }

@@ -131,6 +131,10 @@ export interface StorageUsage {
 }
 
 export type WorkspaceRequest =
+  | { action: 'editor_read'; repositoryId: number; branch: string; path: string[]; commit: string }
+  | { action: 'editor_history'; repositoryId: number; branch: string; page: number; head?: string }
+  | { action: 'editor_commit_detail'; repositoryId: number; branch: string; sha: string }
+  | { action: 'editor_commit_diff'; repositoryId: number; branch: string; sha: string; path: string }
   | { action: 'load' }
   | { action: 'select'; repositoryId: number; branch?: string }
   | { action: 'tree'; repositoryId: number; branch: string; path: string[]; commit?: string }

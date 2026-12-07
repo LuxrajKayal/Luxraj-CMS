@@ -158,6 +158,33 @@ export function createWorkspaceHandler(deps: Dependencies) {
         if (action === 'fs_submission_copy') await members.submissionFileRow(body.submissionId, body.submissionFileId);
         return json(await deps.createWorkingFile(body.directory, body.name, body.file, { submissionId: body.submissionId }));
       }
+      // Editor reads use the document's explicit repository scope, not the global
+      // workspace preference. Every read still requires a connected installation
+      // and the same super-admin role, checked before and after the remote request.
+      if (['editor_read', 'editor_history', 'editor_commit_detail', 'editor_commit_diff'].includes(action)) {
+        if (!positiveId(body.repositoryId) || !isBranch(body.branch)) return json({ error: 'invalid_request' }, 400);
+        if (action === 'editor_read' && (!isPath(body.path) || !body.path.length || !isCommit(body.commit))) {
+          return json({ error: 'invalid_request' }, 400);
+        }
+        if (action === 'editor_history' && (!Number.isInteger(body.page) || body.page < 1 || body.page > 10000 ||
+            ((body.page !== 1 || body.head !== undefined) && !isCommit(body.head)))) return json({ error: 'invalid_request' }, 400);
+        if ((action === 'editor_commit_detail' || action === 'editor_commit_diff') &&
+            (!isCommit(body.sha) || (action === 'editor_commit_diff' &&
+              (typeof body.path !== 'string' || !body.path || body.path.length > 1024 || !isPath(body.path.split('/')))))) {
+          return json({ error: 'invalid_request' }, 400);
+        }
+        const remote = await deps.openGit();
+        const repository = (await remote.repositories()).find(item => item.id === body.repositoryId);
+        if (!repository) return json({ error: 'repository_out_of_scope' }, 403);
+        const git = await remote.forRepository(repository.id);
+        const history = createHistory(git, repository, body.branch);
+        const result = action === 'editor_read' ? await git.fileVersion(repository, body.branch, body.path, body.commit)
+          : action === 'editor_history' ? await history.list(body.page, body.head)
+          : action === 'editor_commit_detail' ? await history.detail(body.sha) : await history.diff(body.sha, body.path);
+        await remote.checkConnection();
+        if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+        return json(result);
+      }
       if (typeof action === 'string' && action.startsWith('fs_publish_')) {
         const working = deps.draftPublication;
         if (!working) throw new Error('Draft publication unavailable.');
