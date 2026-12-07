@@ -9,6 +9,7 @@ import { WorkspaceLayout } from '../src/features/workspace/WorkspaceLayout';
 import { EditBuffers, readEditorRecovery } from '../src/features/workspace/EditBuffers';
 import { SourceControlPage } from '../src/features/workspace/SourceControlPage';
 import CodeInjectorPage from '../src/features/code-injector/CodeInjectorPage';
+import type { DraftFilesystemRequest } from '../supabase/functions/_shared/draft-filesystem';
 import type { WorkspaceRequest } from '../supabase/functions/_shared/workspace-contracts';
 
 const request = vi.hoisted(() => vi.fn());
@@ -28,6 +29,11 @@ vi.mock('../src/features/workspace/api', async importOriginal => ({
   workspaceRequest: request,
 }));
 
+vi.mock('../src/features/workspace/draftFiles', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/features/workspace/draftFiles')>(),
+  draftRequest: request,
+}));
+
 const repositories = [
   { id: 1, name: 'owner/alpha', defaultBranch: 'main', private: true },
   { id: 2, name: 'owner/beta', defaultBranch: 'trunk', private: false },
@@ -45,7 +51,7 @@ test('standalone Source Control reviews a binary file and only commits after fin
   const sha = 'e'.repeat(40);
   const draft = { path, revision: 'binary-revision', file: true, updatedAt: '' };
   let committed = false;
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'changes') return { files: committed ? [] : [draft], maximumFiles: 20 };
     if (input.action === 'diff') return { kind: 'file', revision: draft.revision };
@@ -86,7 +92,7 @@ test('injects a saved group into different source types with independent line an
   const template = { id: 'card', name: 'Card CSS', kind: 'css', source: '.card { color: red }' };
   const html = '<html><head>\n<style>.card { color: blue }</style>\n</head></html>';
   const css = '.card { color: blue }\n.keep { padding: 3px }\n';
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'injector_catalog') return { templates: [template],
       groups: [{ id: 'group', name: 'Theme', templateIds: ['card'] }] };
@@ -135,7 +141,7 @@ test('injects a saved group into different source types with independent line an
 
 test('creates reusable named templates and groups in the catalog without editing source', async () => {
   const template = { id: 'new', name: 'Site title', kind: 'html', source: '<title>Example</title>' };
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'injector_catalog') return { templates: [], groups: [] };
     if (input.action === 'injector_template_add') return template;
@@ -157,7 +163,7 @@ test('creates reusable named templates and groups in the catalog without editing
 });
 
 test('Selection Mode returns only CMS-matched HTML while Universal Mode includes unrelated source candidates', async () => {
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'injector_catalog') return { templates: [], groups: [] };
     if (input.action === 'discover_sources') return { commit: tree.commit, files: ['matching.html', 'unmatched.html', 'app.css', 'script.js'] };
@@ -199,7 +205,7 @@ test('editing a saved template keeps its stable ID and its saved group membershi
   const original = { id: 'a'.repeat(8) + '-bbbb-cccc-dddd-' + 'e'.repeat(12), name: 'SEO Sample',
     kind: 'html' as const, source: '<meta name="description" content="Original">' };
   const updated = { ...original, source: '<meta name="description" content="Updated">' };
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'injector_catalog') return { templates: [original], groups: [
       { id: 'group', name: 'SEO Group', templateIds: [original.id] },
@@ -219,17 +225,19 @@ test('editing a saved template keeps its stable ID and its saved group membershi
 });
 
 test('Source Control enforces the saved commit limit independently of the draft list', async () => {
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'changes') return { maximumFiles: 1, files: [
       { path: 'index.html', revision: 'first', updatedAt: '' },
       { path: 'site.css', revision: 'second', updatedAt: '' },
     ] };
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
-  fireEvent.click(await screen.findByRole('button', { name: 'Source Control activity' }));
+  open('/source-control');
   fireEvent.click(await screen.findByRole('checkbox', { name: 'Include index.html in commit' }));
   const second = screen.getByRole('checkbox', { name: 'Include site.css in commit' });
   fireEvent.click(second);
@@ -251,10 +259,13 @@ test('copies boilerplate, reviews replacement, saves the exact draft revision, a
   const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return alpha;
       if (input.action === 'discover_html') return { commit: tree.commit, files: [path] };
-      if (input.action === 'tree') return tree;
+      if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
       if (input.action === 'open_draft') return { current: { ...current, source: baseline }, draft };
       if (input.action === 'changes') return { files: [draft] };
       if (input.action === 'diff') return draft;
@@ -300,10 +311,13 @@ test('HTML injection leaves a target with unsaved editor changes untouched and i
   window.sessionStorage.setItem('luxraj-cms-editor-session-v1:owner', JSON.stringify({
     buffers: { [JSON.stringify([1, 'main', path])]: { source: 'Unsaved content', commit: tree.commit, revision: null } },
   }));
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'discover_html') return { commit: tree.commit, files: [path] };
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'changes') return { files: [] };
     if (input.action === 'open_draft') return { current, draft: null };
     throw new Error('Unexpected request');
@@ -318,79 +332,71 @@ test('HTML injection leaves a target with unsaved editor changes untouched and i
   expect(request.mock.calls.some(([input]) => input.action === 'save_draft')).toBe(false);
 });
 
-test('requires explicit confirmation for exact saved revisions and preserves unsaved source after a commit', async () => {
-  const draft = { path: 'index.html', revision: 'saved-revision', originalCommit: current.commit, originalBlob: current.blob,
-    originalSource: original, proposedSource: '<h1>Saved version</h1>', updatedAt: '' };
-  const other = { ...draft, path: 'styles.css', revision: 'css-revision' };
+test('direct repository commit reviews exact unsaved content and preserves the editor', async () => {
   const sha = 'c'.repeat(40);
-  let committed = false;
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return { ...tree, commit: committed ? sha : tree.commit };
-    if (input.action === 'open_draft') return committed
-      ? { current: { ...current, commit: sha, source: draft.proposedSource }, draft: null }
-      : { current, draft };
-    if (input.action === 'changes') return { files: committed ? [] : [draft, other] };
-    if (input.action === 'review_commit') return { id: 'review-id', repository: 'owner/alpha', branch: 'main',
-      files: input.files, message: input.message,
-    };
-    if (input.action === 'confirm_commit') {
-      committed = true;
-      return { sha, url: `https://github.com/owner/alpha/commit/${sha}`, fileCount: 2, retained: 2 };
-    }
-    throw new Error('Unexpected request');
+    if (input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'editor_publish_review') return { ticket: 'review-ticket', review: {
+      id: 'review-id', repositoryId: 1, repository: 'owner/alpha', branch: 'main', head: tree.commit,
+      message: input.message, files: input.files.map(file => ({ path: file.path, size: file.file.size, digest: file.file.sha256,
+        originalBlob: current.blob, source: file.source })),
+    }};
+    if (input.action === 'editor_publish_confirm') return { sha, url: 'https://github.com/owner/alpha/commit/' + sha, verified: true, fileCount: 1 };
+    throw new Error('Unexpected request: ' + input.action);
   });
-  open('/code-editor');
-  const filesPanel = await screen.findByRole('complementary', { name: 'Files' });
-  fireEvent.click(await within(filesPanel).findByRole('button', { name: 'index.html' }));
+  open('/code-editor?source=repository');
+  fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
   const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
   fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
   fireEvent.change(editor, { target: { value: '<h1>Still unsaved</h1>' } });
   fireEvent.click(screen.getByRole('button', { name: 'Source Control activity' }));
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Include index.html in commit' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Include styles.css in commit' }));
   fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'Update site' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Review & Commit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Commit', exact: true }));
   const dialog = await screen.findByRole('dialog', { name: 'Confirm GitHub commit' });
-  for (const value of ['owner/alpha', 'main', 'index.html', 'styles.css', 'Update site']) {
-    expect(within(dialog).getByText(value)).toBeTruthy();
-  }
+  expect(within(dialog).getByText('owner/alpha')).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-  expect(request.mock.calls.some(([input]) => input.action === 'confirm_commit')).toBe(false);
-  expect(request).toHaveBeenCalledWith({ action: 'review_commit', repositoryId: 1, branch: 'main', message: 'Update site',
-    files: [{ path: 'index.html', revision: 'saved-revision' }, { path: 'styles.css', revision: 'css-revision' }] });
-  fireEvent.click(screen.getByRole('button', { name: 'Review & Commit' }));
+  expect(request.mock.calls.some(([input]) => input.action === 'editor_publish_confirm')).toBe(false);
+  const review = request.mock.calls.find(([input]) => input.action === 'editor_publish_review')![0];
+  expect(review.files[0].path).toBe('index.html');
+  expect(atob(review.files[0].file.contents)).toBe('<h1>Still unsaved</h1>');
+  expect(review.files[0].source).toEqual({ kind: 'repository', originalBlob: current.blob });
+  fireEvent.click(screen.getByRole('button', { name: 'Commit', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm commit' }));
-  expect(request).toHaveBeenCalledWith({ action: 'confirm_commit', repositoryId: 1, branch: 'main', reviewId: 'review-id' });
   await screen.findByRole('link', { name: sha.slice(0, 12) });
-  await screen.findByText('No saved changes for this branch.');
-  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('<h1>Still unsaved</h1>');
+  await screen.findByText('No modified files.');
+  expect(editor.value).toBe('<h1>Still unsaved</h1>');
+  expect(request.mock.calls.some(([input]) => ['fs_create', 'save_draft', 'editor_temp_save'].includes(input.action))).toBe(false);
 });
 
 test('shows remote merge history, follows its page cursor, and opens a committed diff in the center', async () => {
   const merge = { sha: 'd'.repeat(40), parents: [current.commit, current.blob], message: 'Merge external branch',
     author: 'External contributor', date: '2026-11-19T12:00:00Z' };
   const previous = { ...merge, sha: current.blob, message: 'Earlier external commit', parents: [] };
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'changes') return { files: [] };
-    if (input.action === 'history') return { head: merge.sha, refs: [{ name: 'main', sha: merge.sha }, { name: 'topic', sha: previous.sha }],
+    if (input.action === 'editor_history') return { head: merge.sha, refs: [{ name: 'main', sha: merge.sha }, { name: 'topic', sha: previous.sha }],
       commits: input.page === 1 ? [merge] : [previous], next: input.page === 1 ? 2 : null };
-    if (input.action === 'commit_detail') return { ...merge, complete: true, files: [{ path: 'index.html', status: 'modified' }] };
-    if (input.action === 'commit_diff') return { original, proposed: '<h1>Externally merged</h1>' };
+    if (input.action === 'editor_commit_detail') return { ...merge, complete: true, files: [{ path: 'index.html', status: 'modified' }] };
+    if (input.action === 'editor_commit_diff') return { original, proposed: '<h1>Externally merged</h1>' };
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
-  fireEvent.click(await screen.findByRole('button', { name: 'History activity' }));
+  open('/code-editor?source=repository');
+  fireEvent.click(await screen.findByRole('button', { name: 'Commit Graph activity' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Load more commits' }));
   await screen.findByRole('button', { name: /Earlier external commit.*topic/ });
-  expect(request).toHaveBeenCalledWith({ action: 'history', repositoryId: 1, branch: 'main', page: 2, head: merge.sha }, expect.any(AbortSignal));
+  expect(request).toHaveBeenCalledWith({ action: 'editor_history', repositoryId: 1, branch: 'main', page: 2, head: merge.sha }, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole('button', { name: /Merge external branch/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'modified · index.html' }));
   expect((await screen.findByLabelText('Original source')).textContent).toBe(original);
   expect(screen.getByLabelText('Proposed source').textContent).toBe('<h1>Externally merged</h1>');
-  expect(request).toHaveBeenCalledWith({ action: 'commit_diff', repositoryId: 1, branch: 'main', sha: merge.sha, path: 'index.html' }, expect.any(AbortSignal));
+  expect(request).toHaveBeenCalledWith({ action: 'editor_commit_diff', repositoryId: 1, branch: 'main', sha: merge.sha, path: 'index.html' }, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole('button', { name: 'Return to editor' }));
   expect(screen.queryByLabelText('Original source')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }));
@@ -424,10 +430,13 @@ function open(path: string) {
 test('shows the current workspace after returning and confirms a repository switch before opening Code Editor', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return alpha;
       if (input.action === 'select') return beta;
-      if (input.action === 'tree') return tree;
+      if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
       if (input.action === 'changes') return { files: [] };
       throw new Error('Unexpected request');
     });
@@ -450,7 +459,7 @@ test('shows the current workspace after returning and confirms a repository swit
     await screen.findByRole('button', { name: 'index.html' });
     expect(request).toHaveBeenCalledWith({ action: 'select', repositoryId: 2, branch: undefined });
     expect(request).toHaveBeenCalledWith(
-      { action: 'tree', repositoryId: 2, branch: 'trunk', path: [] }, expect.any(AbortSignal),
+      { action: 'fs_publish_tree', repositoryId: 2, branch: 'trunk', directory: [] }, expect.any(AbortSignal),
     );
 
     fireEvent.click(screen.getByRole('link', { name: 'Repositories sidebar' }));
@@ -466,7 +475,7 @@ test('shows the current workspace after returning and confirms a repository swit
 test('canceling a repository switch leaves the selected workspace and screen unchanged', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return alpha;
       throw new Error('A canceled switch must not invoke the backend');
     });
@@ -486,10 +495,13 @@ test('canceling a repository switch leaves the selected workspace and screen unc
 test('changing branches in the repository view requires confirmation and opens Code Editor', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return alpha;
       if (input.action === 'select') return { ...alpha, selection: { repositoryId: 1, branch: 'next' } };
-      if (input.action === 'tree') return tree;
+      if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
       if (input.action === 'changes') return { files: [] };
       throw new Error('Unexpected request');
     });
@@ -506,7 +518,7 @@ test('changing branches in the repository view requires confirmation and opens C
     await screen.findByRole('heading', { name: 'Code Editor' });
     expect(request).toHaveBeenCalledWith({ action: 'select', repositoryId: 1, branch: 'next' });
     await waitFor(() => expect(request).toHaveBeenCalledWith(
-      { action: 'tree', repositoryId: 1, branch: 'next', path: [] }, expect.any(AbortSignal),
+      { action: 'fs_publish_tree', repositoryId: 1, branch: 'next', directory: [] }, expect.any(AbortSignal),
     ));
   } finally {
     confirm.mockRestore();
@@ -516,10 +528,13 @@ test('changing branches in the repository view requires confirmation and opens C
 test('a first repository selection still opens its branch list without an automatic switch', async () => {
   const confirm = vi.spyOn(window, 'confirm');
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return { ...alpha, selection: null, branches: [] };
       if (input.action === 'select') return beta;
-      if (input.action === 'tree') return tree;
+      if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
       if (input.action === 'changes') return { files: [] };
       throw new Error('Unexpected request');
     });
@@ -538,133 +553,107 @@ test('a first repository selection still opens its branch list without an automa
 test('switching to another repository preserves unsaved edit buffers in this session', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   try {
-    request.mockImplementation(async (input: WorkspaceRequest) => {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
       if (input.action === 'load') return alpha;
       if (input.action === 'select') return beta;
-      if (input.action === 'tree') return tree;
-      if (input.action === 'changes') return { files: [] };
-      if (input.action === 'open_draft') return { current, draft: null };
+      if (input.action === 'fs_publish_tree') return tree;
+      if (input.action === 'editor_read') return current;
       throw new Error('Unexpected request');
     });
-    open('/code-editor');
+    open('/code-editor?source=repository');
     fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
     const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
     fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
     fireEvent.change(editor, { target: { value: '<h1>Unsaved in alpha</h1>' } });
-    await screen.findByText('Unsaved changes');
-
     fireEvent.click(screen.getByRole('link', { name: 'Repositories sidebar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Open owner/beta' }));
     await screen.findByRole('heading', { name: 'Code Editor' });
-    expect(await screen.findByText('Unsaved files in this session: 1. Reopen a file to continue editing or save it.')).toBeTruthy();
-  } finally {
-    confirm.mockRestore();
-  }
+    expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('<h1>Unsaved in alpha</h1>');
+    await waitFor(() => expect(request.mock.calls.some(([input]) => input.action === 'fs_publish_tree' && input.repositoryId === 2)).toBe(true));
+  } finally { confirm.mockRestore(); }
 });
 
-test('switching branches ignores a late source response and renders new HTML as text', async () => {
+test('opening a different file ignores a late source response and renders source as text', async () => {
   let finishOld!: (result: unknown) => void;
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'select') return { ...alpha, selection: { repositoryId: 1, branch: 'next' } };
-    if (input.action === 'tree') return tree;
-    if (input.action === 'changes') return { files: [] };
-    if ('branch' in input && input.branch === 'main') return new Promise(resolve => { finishOld = resolve; });
-    return { current: { ...current, source: '<script>newSource()</script>' }, draft: null };
+    if (input.action === 'fs_publish_tree') return { ...tree, entries: [...tree.entries, { name: 'new.html', kind: 'file' }] };
+    if (input.action === 'editor_read' && input.path[0] === 'index.html') return new Promise(resolve => { finishOld = resolve; });
+    if (input.action === 'editor_read') return { ...current, source: '<script>newSource()</script>' };
+    throw new Error('Unexpected request');
   });
-  open('/code-editor');
+  open('/code-editor?source=repository');
   fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
-  await screen.findByText('Loading source…');
-  fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'next' } });
-  const newFile = await screen.findByRole('button', { name: 'index.html' });
-  await act(async () => finishOld({ current: { ...current, source: 'old-branch-source' }, draft: null }));
-  expect(screen.queryByText('old-branch-source')).toBeNull();
-  fireEvent.click(newFile);
+  await waitFor(() => expect(finishOld).toBeDefined());
+  fireEvent.click(screen.getByRole('button', { name: 'new.html' }));
   const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
+  await act(async () => finishOld({ ...current, source: 'old-source' }));
   expect(editor.value).toBe('<script>newSource()</script>');
   expect(editor.readOnly).toBe(true);
   expect(document.querySelector('textarea script')).toBeNull();
 });
 
-test('retains unsaved edits across navigation, saves the draft, and reviews its baseline and proposal', async () => {
-  let draft: {
-    path: string; originalCommit: string; originalBlob: string; originalSource: string;
-    proposedSource: string; updatedAt: string; revision: string;
-  } | null = null;
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+test('File Save uses the common explorer to persist a source-linked temporary editing file', async () => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
-    if (input.action === 'open_draft') return { current, draft };
-    if (input.action === 'save_draft') {
-      draft = { path: 'index.html', originalCommit: current.commit, originalBlob: current.blob,
-        originalSource: original, proposedSource: input.source, updatedAt: '', revision: 'saved' };
-      return { draft };
-    }
-    if (input.action === 'changes') return { files: draft ? [draft] : [] };
-    if (input.action === 'diff') return draft;
-    throw new Error('Unexpected request');
+    if (input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_list') return { entries: [], ancestors: [] };
+    if (input.action === 'fs_stat') return { entry: { generation: 'saved' } };
+    if (input.action === 'editor_temp_save') return { id: 'temp-id', generation: 'saved', path: ['.temp','owner','alpha','main','index.html'],
+      origin: input.origin, original, source: input.source };
+    throw new Error('Unexpected request: ' + input.action);
   });
-  open('/code-editor');
+  open('/code-editor?source=repository');
   fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
   const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
   fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
   fireEvent.change(editor, { target: { value: '<h1>Proposed</h1>' } });
-  await screen.findByText('Unsaved changes');
-  fireEvent.click(screen.getByRole('link', { name: 'Source Control sidebar' }));
-  await screen.findByText('No saved changes for this branch.');
-  fireEvent.click(screen.getByRole('link', { name: 'Code Editor' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
-  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('<h1>Proposed</h1>');
-  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
-  await screen.findByText('Draft saved');
-  fireEvent.click(screen.getByRole('button', { name: 'Reopen saved draft' }));
-  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('<h1>Proposed</h1>');
-  fireEvent.click(screen.getByRole('link', { name: 'Source Control sidebar' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
-  expect((await screen.findByLabelText('Original source')).textContent).toBe(original);
-  expect(screen.getByLabelText('Proposed source').textContent).toBe('<h1>Proposed</h1>');
+  fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+  const dialog = await screen.findByRole('dialog', { name: 'Save' });
+  await waitFor(() => expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await screen.findByText('Editing file saved in .temp. The repository is unchanged.');
+  expect(request).toHaveBeenCalledWith({ action: 'editor_temp_save', origin: { repositoryId: 1, repository: 'owner/alpha',
+    branch: 'main', path: ['index.html'], commit: current.commit, blob: current.blob }, source: '<h1>Proposed</h1>' });
+  expect(request.mock.calls.some(([input]) => input.action === 'fs_create')).toBe(false);
+  expect(editor.value).toBe('<h1>Proposed</h1>');
 });
 
-test('inline Source Control opens a diff and returns to unsaved edits in the same editor', async () => {
-  const draft = { path: 'index.html', originalCommit: current.commit, originalBlob: current.blob,
-    originalSource: original, proposedSource: '<h1>Saved</h1>', updatedAt: '', revision: 'saved' };
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+test('left Source Control opens an unsaved diff and returns to the same editor', async () => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
-    if (input.action === 'open_draft') return { current, draft };
-    if (input.action === 'changes') return { files: [draft] };
-    if (input.action === 'diff') return draft;
+    if (input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
-  fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Files' })).findByRole('button', { name: 'index.html' }));
+  open('/code-editor?source=repository');
+  fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
   const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
   fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
   fireEvent.change(editor, { target: { value: 'Unsaved HTML' } });
-  const panel = screen.getByRole('button', { name: 'Source Control panel' });
-  expect(screen.queryByRole('complementary', { name: 'Source Control' })).toBeNull();
+  const panel = screen.getByRole('button', { name: 'Source Control activity' });
   fireEvent.click(panel);
-  expect(screen.getByRole('complementary', { name: 'Source Control' })).toBeTruthy();
-  fireEvent.click(panel);
-  expect(screen.queryByRole('complementary', { name: 'Source Control' })).toBeNull();
-  fireEvent.click(panel);
-  fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Source Control' }))
-    .findByRole('button', { name: 'index.html' }));
-  expect((await screen.findByLabelText('Proposed source')).textContent).toBe(draft.proposedSource);
-  expect(screen.getByRole('heading', { name: 'Code Editor' })).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'index.html M' }));
+  expect((await screen.findByLabelText('Proposed source')).textContent).toBe('Unsaved HTML');
+  expect(screen.getByLabelText('Original source').textContent).toBe(original);
   fireEvent.click(screen.getByRole('button', { name: 'Return to editor' }));
-  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' }).value).toBe('Unsaved HTML');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).toBe(editor);
+  expect(editor.value).toBe('Unsaved HTML');
 });
 
 test('restores the opened file, editing mode and unsaved text after visiting Settings', async () => {
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'open_draft') return { current, draft: null };
     if (input.action === 'changes') return { files: [] };
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
+  open('/code-editor?source=repository');
   fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Enable editing' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Monaco source' }),
@@ -678,24 +667,26 @@ test('restores the opened file, editing mode and unsaved text after visiting Set
 });
 
 test('recovers unsaved code and last file from browser session storage after remount', async () => {
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'open_draft') return { current, draft: null };
     if (input.action === 'changes') return { files: [] };
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
+  open('/code-editor?source=repository');
   fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Enable editing' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Monaco source' }),
     { target: { value: '<h1>Recover me</h1>' } });
-  const key = JSON.stringify([1, 'main', 'index.html']);
   await waitFor(() => {
-    expect(readEditorRecovery('owner').buffers[key]?.source).toBe('<h1>Recover me</h1>');
+    expect(readEditorRecovery('owner').unified.documents.find(item => item.document.location.path.join('/') === 'index.html')?.current).toBe('<h1>Recover me</h1>');
   });
   cleanup();
-  open('/code-editor');
+  open('/code-editor?source=repository');
   expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value)
     .toBe('<h1>Recover me</h1>');
   expect(screen.getByRole('button', { name: 'Read-only mode' })).toBeTruthy();
@@ -703,20 +694,23 @@ test('recovers unsaved code and last file from browser session storage after rem
 
 test('every old history entry has a direct GitHub diff even if the CMS cannot load details', async () => {
   const oldSha = 'd'.repeat(40);
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return tree;
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
     if (input.action === 'changes') return { files: [] };
-    if (input.action === 'history') return {
+    if (input.action === 'editor_history') return {
       head: oldSha, refs: [{ name: 'main', sha: oldSha }],
       commits: [{ sha: oldSha, parents: ['c'.repeat(40)], message: 'Older commit',
         author: 'Contributor', date: '2026-11-19T12:00:00Z' }], next: null,
     };
-    if (input.action === 'commit_detail') throw new Error('commit_out_of_scope');
+    if (input.action === 'editor_commit_detail') throw new Error('commit_out_of_scope');
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
-  fireEvent.click(await screen.findByRole('button', { name: 'History activity' }));
+  open('/code-editor?source=repository');
+  fireEvent.click(await screen.findByRole('button', { name: 'Commit Graph activity' }));
   const link = await screen.findByRole<HTMLAnchorElement>('link', { name: 'GitHub diff ↗' });
   expect(link.href).toBe(`https://github.com/owner/alpha/commit/${oldSha}`);
   expect(link.target).toBe('_blank');
@@ -725,16 +719,15 @@ test('every old history entry has a direct GitHub diff even if the CMS cannot lo
   expect(fallback.href).toBe(link.href);
 });
 
-test('IDE activity switches sidebars, searches loaded folders and keeps unsaved edits intact', async () => {
-  request.mockImplementation(async (input: WorkspaceRequest) => {
+test('IDE activity, search, theme and focus preserve the same editor instance', async () => {
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
-    if (input.action === 'tree') return { commit: tree.commit, entries: input.path.length ?
+    if (input.action === 'fs_publish_tree') return { commit: tree.commit, entries: input.directory.length ?
       [{ name: 'main.css', kind: 'file' }] : [...tree.entries, { name: 'assets', kind: 'folder' }] };
-    if (input.action === 'changes') return { files: [] };
-    if (input.action === 'open_draft') return { current, draft: null };
+    if (input.action === 'editor_read') return current;
     throw new Error('Unexpected request');
   });
-  open('/code-editor');
+  open('/code-editor?source=repository');
   fireEvent.click(await screen.findByRole('button', { name: 'assets' }));
   await screen.findByRole('button', { name: 'main.css' });
   fireEvent.click(screen.getByRole('button', { name: 'Search files' }));
@@ -744,15 +737,13 @@ test('IDE activity switches sidebars, searches loaded folders and keeps unsaved 
   fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
   fireEvent.change(editor, { target: { value: 'body { color: red; }' } });
   fireEvent.click(screen.getByRole('button', { name: 'Source Control activity' }));
-  expect(screen.queryByRole('complementary', { name: 'Files' })).toBeNull();
-  expect(screen.getByRole('complementary', { name: 'Source Control' })).toBeTruthy();
-  expect(editor.value).toBe('body { color: red; }');
+  expect(screen.getByRole('complementary', { name: 'Editor primary sidebar' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Focus' }));
-  expect(screen.queryByRole('complementary', { name: 'Source Control' })).toBeNull();
-  expect(editor.value).toBe('body { color: red; }');
+  expect(screen.queryByRole('complementary', { name: 'Editor primary sidebar' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Exit focus' }));
+  const theme = screen.queryByRole('button', { name: 'Light theme' }) ?? screen.getByRole('button', { name: 'Dark theme' });
+  fireEvent.click(theme);
   fireEvent.click(screen.getByRole('button', { name: 'File explorer' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Close current file' }));
-  fireEvent.click(screen.getByRole('button', { name: 'main.css' }));
-  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('body { color: red; }');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).toBe(editor);
+  expect(editor.value).toBe('body { color: red; }');
 });
