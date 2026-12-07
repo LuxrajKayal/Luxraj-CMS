@@ -129,6 +129,14 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
 
   function acceptDocument(doc: OpenDocument, selection: StorageLocation, seq: number, force = false) {
     if (seq !== openSequence.current) return;
+    const previous = latest.current.documents.find(value => value.document.id === doc.id);
+    if (previous && doc.provider === 'repository' && doc.temp &&
+      (!previous.document || previous.document.provider !== 'repository' || previous.document.temp?.generation !== doc.temp.generation ||
+        previous.document.temp?.storage !== doc.temp.storage)) {
+      if ((previous.current !== previous.document.source || hasEditorChange(previous)) &&
+        !window.confirm('Replace the open editing buffer with the selected saved editing file?')) return;
+      force = true;
+    }
     const legacyKey = doc.provider === 'repository' ? JSON.stringify([doc.location.scope.repositoryId, doc.location.scope.branch, doc.location.path.join('/')]) : doc.id;
     const legacy = legacyBuffers.current[legacyKey];
     const validLegacy = doc.provider === 'repository' && !doc.temp ? legacy?.commit === doc.version.commit : doc.provider === 'draft' && legacy?.baseline?.entry.generation === doc.draft.entry.generation;

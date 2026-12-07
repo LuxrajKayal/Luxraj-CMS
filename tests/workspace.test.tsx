@@ -748,3 +748,34 @@ test('IDE activity, search, theme and focus preserve the same editor instance', 
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).toBe(editor);
   expect(editor.value).toBe('body { color: red; }');
 });
+
+test('repository Save selects CMS .temp instead of the source repository', async () => {
+  const cms = { id: 1463721918, name: 'LuxrajKayal/Luxraj-CMS', private: false, defaultBranch: 'main' };
+  const tempPath = ['.temp','owner','alpha','main','index.html'];
+  const temp = { storage: 'repository', id: tempPath.join('/'), generation: 'd'.repeat(40), path: tempPath,
+    origin: { repositoryId: 1, repository: 'owner/alpha', branch: 'main', path: ['index.html'], commit: current.commit, blob: current.blob },
+    original: current.source, source: 'Repository saved edit' };
+  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
+    if (input.action === 'load') return alpha;
+    if (input.action === 'fs_publish_repositories') return { repositories: [...repositories, cms] };
+    if (input.action === 'fs_publish_tree') return input.repositoryId === cms.id ? { commit: tree.commit, entries: [] } : tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_list') return { entries: [], ancestors: [] };
+    if (input.action === 'editor_temp_save' || input.action === 'editor_temp_open') return temp;
+    throw new Error('Unexpected request: ' + input.action);
+  });
+  open('/code-editor?source=repository');
+  fireEvent.click(await screen.findByRole('button', { name: 'index.html' }));
+  const editor = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' });
+  fireEvent.click(screen.getByRole('button', { name: 'Enable editing' }));
+  fireEvent.change(editor, { target: { value: temp.source } });
+  fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+  const dialog = await screen.findByRole('dialog', { name: 'Save' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Repository' }));
+  await waitFor(() => expect(within(screen.getByRole('dialog', { name: 'Save' })).getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Save' })).getByRole('button', { name: 'Save' }));
+  await screen.findByText('Editing file saved in .temp. The repository is unchanged.');
+  expect(request).toHaveBeenCalledWith({ action: 'editor_temp_save', origin: temp.origin, source: temp.source, storage: 'repository' });
+  expect(request.mock.calls.some(([input]) => input.action === 'fs_publish_tree' && input.repositoryId === cms.id && input.branch === 'luxraj-editor-temp')).toBe(true);
+  expect(editor.value).toBe(temp.source);
+});
