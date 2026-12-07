@@ -200,7 +200,7 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
     throw new WorkspaceError('draft_busy', 409);
   }
 
-  return async (body: Record<string, unknown>) => {
+  const request = async (body: Record<string, unknown>) => {
     switch (body.action) {
       case 'fs_list': {
         const directory = body.directory === null ? null : id(body.directory);
@@ -314,4 +314,5 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         throw new WorkspaceError('invalid_request', 400);
     }
   };
+  return Object.assign(request, { read, purge });
 }

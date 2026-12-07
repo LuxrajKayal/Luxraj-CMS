@@ -1,3 +1,5 @@
+import type { CommitReceipt, CommitReview, Directory, Repository } from './workspace-contracts.ts';
+
 export const maxDraftFileBytes = 8 * 1024 * 1024;
 
 export type DraftEntry = {
@@ -16,6 +18,8 @@ export type DraftFile = { entry: DraftEntry; file: DraftBytes; editToken?: strin
 export type DraftDirectory = { entries: DraftEntry[]; ancestors: DraftEntry[] };
 export type DraftDeletePreview = { token: string; files: number; folders: number };
 export type StagedDraft = { entryId: string; revision: string; path: string; size: number };
+export type DraftCommitScope = { repositoryId: number; branch: string };
+export type PendingDraftCommit = DraftCommitScope & { id: string; repository: string; sha: string | null };
 
 export type DraftFilesystemCalls = {
   fs_list: [{ directory: string | null }, DraftDirectory];
@@ -34,6 +38,14 @@ export type DraftFilesystemCalls = {
   fs_stage_list: [object, { files: StagedDraft[] }];
   fs_stage: [{ ids: string[] }, { changed: number }];
   fs_unstage: [{ ids: string[] }, { changed: number }];
+  fs_publish_repositories: [object, { repositories: Repository[] }];
+  fs_publish_branches: [{ repositoryId: number }, { branches: string[] }];
+  fs_publish_tree: [DraftCommitScope & { directory: string[] }, Directory];
+  fs_publish_review: [DraftCommitScope & { directory: string[]; revisions: string[]; message: string }, CommitReview];
+  fs_publish_confirm: [DraftCommitScope & { reviewId: string }, CommitReceipt];
+  fs_publish_reconcile: [DraftCommitScope & { reviewId: string; sha: string }, CommitReceipt];
+  fs_publish_cancel: [{ reviewId: string }, { cancelled: boolean }];
+  fs_publish_pending: [object, { reviews: PendingDraftCommit[] }];
 };
 
 export type DraftFilesystemAction = keyof DraftFilesystemCalls;

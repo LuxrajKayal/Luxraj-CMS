@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useHref, useSearchParams } from 'react-router';
+import type { DraftCommitScope, PendingDraftCommit, StagedDraft } from '../../../supabase/functions/_shared/draft-filesystem';
+import type { CommitReceipt, CommitReview, Directory, Repository } from '../../../supabase/functions/_shared/workspace-contracts';
+import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
+import { workspaceError } from './api';
+import { draftFilesEvent, draftRequest } from './draftFiles';
+
+const intentKey = 'luxraj:working-commit-intent';
+type Intent = { message: string; revisions: string[] };
+
+function readIntent(): Intent | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(intentKey) ?? 'null');
+    return typeof value?.message === 'string' && Array.isArray(value.revisions) ? value : null;
+  } catch { return null; }
+}
+
+export function DraftCommitControls({ files }: { files: StagedDraft[] }) {
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const href = useHref('/source-control/commit');
+  function open() {
+    setError('');
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) { setError('Allow pop-ups for the CMS to open Repository Explorer.'); return; }
+    try {
+      const intent: Intent = { message: message.trim(), revisions: files.map(file => file.revision) };
+      tab.sessionStorage.setItem(intentKey, JSON.stringify(intent));
+      tab.opener = null;
+      tab.location.replace(new URL(href, window.location.href).href);
+    } catch {
+      tab.close();
+      setError('Repository Explorer could not open.');
+    }
+  }
+  return <div className="commit-controls">
+    <label>Commit message<textarea value={message} rows={2} maxLength={1000}
+      onChange={event => setMessage(event.target.value)} /></label>
+    <button type="button" disabled={!message.trim() || !files.length} onClick={open}>Commit</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+export function PendingDraftCommits() {
+  const [pending, setPending] = useState<PendingDraftCommit[]>([]);
+  useEffect(() => {
+    const changes = () => void draftRequest({ action: 'fs_publish_pending' })
+      .then(result => setPending(result.reviews)).catch(() => undefined);
+    changes();
+    window.addEventListener('focus', changes);
+    window.addEventListener(draftFilesEvent, changes);
+    return () => {
+      window.removeEventListener('focus', changes);
+      window.removeEventListener(draftFilesEvent, changes);
+    };
+  }, []);
+  if (!pending.length) return null;
+  return <ModulePanel title="Pending publication verification">
+    <ul>{pending.map(item => <li key={item.id}>
+      <Link target="_blank" rel="noopener" to={`/source-control/commit?review=${item.id}`}>
+        Verify {item.repository} · {item.branch}
+      </Link>
+    </li>)}</ul>
+  </ModulePanel>;
+}
+
+function ReviewDialog({ review, busy, confirm, cancel }: {
+  review: CommitReview; busy: boolean; confirm(): void; cancel(): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (dialog.current?.showModal) dialog.current.showModal();
+    else dialog.current?.setAttribute('open', '');
+  }, []);
+  return <dialog ref={dialog} className="commit-dialog" aria-labelledby="draft-review-name"
+    onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
+    <h2 id="draft-review-name">Confirm GitHub commit</h2>
+    <dl><dt>Repository</dt><dd>{review.repository}</dd><dt>Branch</dt><dd>{review.branch}</dd>
+      <dt>Reviewed head</dt><dd><code>{review.head.slice(0, 12)}</code></dd></dl>
+    <pre>{review.message}</pre>
+    <ul>{review.files.map(item => <li key={item.path}>
+      <span>{item.path}</span> <small>{item.file?.originalBlob ? 'Update' : 'New file'} · {item.file?.size} bytes</small>
+    </li>)}</ul>
+    <div className="workspace-actions">
+      <button type="button" disabled={busy} onClick={confirm}>{busy ? 'Publishing…' : 'Confirm commit'}</button>
+      <button type="button" disabled={busy} onClick={cancel}>Cancel review</button>
+    </div>
+  </dialog>;
+}
+
+export function RepositoryExplorerPage() {
+  const [search] = useSearchParams();
+  const pendingId = search.get('review');
+  const [intent, setIntent] = useState(readIntent);
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [repositoryId, setRepository] = useState(0);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [branch, setBranch] = useState('');
+  const [directory, setDirectory] = useState<string[]>([]);
+  const [additional, setAdditional] = useState('');
+  const [tree, setTree] = useState<Directory | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<CommitReview | null>(null);
+  const [receipt, setReceipt] = useState<CommitReceipt | null>(null);
+  const [pending, setPending] = useState<PendingDraftCommit | null>(null);
+  const [sha, setSha] = useState('');
+  const path = directory.join('/');
+  useEffect(() => {
+    const controller = new AbortController();
+    if (pendingId) {
+      draftRequest({ action: 'fs_publish_pending' }, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        const item = result.reviews.find(candidate => candidate.id === pendingId);
+        if (!item) throw new Error('review_expired');
+        setPending(item);
+        setSha(item.sha ?? '');
+      }).catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
+    } else if (intent) {
+      draftRequest({ action: 'fs_publish_repositories' }, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setRepositories(result.repositories); })
+        .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
+    }
+    return () => controller.abort();
+  }, [intent, pendingId]);
+  useEffect(() => {
+    if (!repositoryId) return;
+    const controller = new AbortController();
+    draftRequest({ action: 'fs_publish_branches', repositoryId }, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setBranches(result.branches); })
+      .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
+    return () => controller.abort();
+  }, [repositoryId]);
+  useEffect(() => {
+    if (!repositoryId || !branch) return;
+    const controller = new AbortController();
+    setTree(null);
+    draftRequest({ action: 'fs_publish_tree', repositoryId, branch, directory: path ? path.split('/') : [] }, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setTree(result); })
+      .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
+    return () => controller.abort();
+  }, [repositoryId, branch, path]);
+
+  async function run(operation: () => Promise<void>) {
+    setError('');
+    setBusy(true);
+    try { await operation(); }
+    catch (error) { setError(workspaceError(error)); }
+    finally { setBusy(false); }
+  }
+  function completed(result: CommitReceipt, scope: DraftCommitScope, reviewId: string, repository: string) {
+    setReview(null);
+    setReceipt(result);
+    setIntent(null);
+    sessionStorage.removeItem(intentKey);
+    setPending(result.cleanupPending ? { ...scope, id: reviewId, repository, sha: result.sha } : null);
+    setSha(result.sha);
+  }
+  async function confirm(active: CommitReview) {
+    await run(async () => {
+      try {
+        const result = await draftRequest({ action: 'fs_publish_confirm', repositoryId, branch, reviewId: active.id });
+        completed(result, { repositoryId, branch }, active.id, active.repository);
+      } catch (error) {
+        setReview(null);
+        if (error instanceof Error && ['commit_unknown', 'unavailable'].includes(error.message)) {
+          setPending({ id: active.id, repositoryId, branch, repository: active.repository, sha: null });
+          setIntent(null);
+          sessionStorage.removeItem(intentKey);
+        }
+        throw error;
+      }
+    });
+  }
+
+  return <div className="module-stack workspace">
+    <ModuleTopbar title="Repository Explorer"><Link to="/source-control">Back to Source Control</Link></ModuleTopbar>
+    {error && <p className="module-body" role="alert">{error}</p>}
+    {!intent && !pendingId && !pending && !receipt && <p className="module-body">Stage files and press Commit in Source Control to choose a destination.</p>}
+    {intent && !pendingId && <ModulePanel title="Commit destination">
+      <div className="workspace-actions">
+        <label>Repository <select value={repositoryId} disabled={busy} onChange={event => {
+          setRepository(Number(event.target.value)); setBranches([]); setBranch(''); setDirectory([]); setTree(null); setError('');
+        }}>
+          <option value={0}>Choose repository</option>{repositories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <label>Branch <select value={branch} disabled={!branches.length || busy} onChange={event => {
+          setBranch(event.target.value); setDirectory([]); setTree(null); setError('');
+        }}>
+          <option value="">Choose branch</option>{branches.map(item => <option key={item}>{item}</option>)}
+        </select></label>
+      </div>
+      {!!branch && <nav aria-label="Repository destination" className="draft-breadcrumbs">
+        <button type="button" disabled={!directory.length} onClick={() => setDirectory([])}>Repository root</button>
+        {directory.map((name, index) => <button type="button" key={index} disabled={index === directory.length - 1}
+          onClick={() => setDirectory(directory.slice(0, index + 1))}>{name}</button>)}
+      </nav>}
+      <ul className="source-tree">{tree?.entries.filter(entry => entry.kind === 'folder').map(folder =>
+        <li key={folder.name}><button type="button" onClick={() => setDirectory([...directory, folder.name])}>{folder.name}</button></li>)}</ul>
+      {tree && <div className="workspace-actions">
+        <label>New subfolder path (optional)<input value={additional} onChange={event => setAdditional(event.target.value)} /></label>
+        <button type="button" disabled={busy} onClick={() => void run(async () =>
+          setReview(await draftRequest({ action: 'fs_publish_review', repositoryId, branch,
+            directory: [...directory, ...(additional ? additional.split('/') : [])], ...intent })))}>Review commit</button>
+      </div>}
+    </ModulePanel>}
+    {review && <ReviewDialog review={review} busy={busy} confirm={() => void confirm(review)} cancel={() => void run(async () => {
+      await draftRequest({ action: 'fs_publish_cancel', reviewId: review.id });
+      setReview(null);
+    })} />}
+    {receipt && <p className="module-body" role="status">Published <a target="_blank" rel="noreferrer"
+      href={receipt.url}>{receipt.sha.slice(0, 12)}</a>.
+      {receipt.cleanupPending && ' Draft verification or cleanup is pending.'}
+      {!!receipt.retained && ' Newer unpublished draft content was kept.'}</p>}
+    {pending && <ModulePanel title="Verify publication">
+      <p>{pending.repository} · {pending.branch}</p>
+      <label>GitHub commit SHA<input value={sha} onChange={event => setSha(event.target.value)} maxLength={40} /></label>
+      <button type="button" disabled={busy || !/^[a-f\d]{40}$/i.test(sha.trim())} onClick={() => void run(async () => {
+        const result = await draftRequest({ action: 'fs_publish_reconcile', repositoryId: pending.repositoryId,
+          branch: pending.branch, reviewId: pending.id, sha: sha.trim().toLowerCase() });
+        completed(result, pending, pending.id, pending.repository);
+      })}>Verify and clean up drafts</button>
+    </ModulePanel>}
+  </div>;
+}

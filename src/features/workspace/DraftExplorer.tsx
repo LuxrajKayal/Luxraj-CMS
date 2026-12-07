@@ -8,6 +8,7 @@ import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { workspaceError } from './api';
 import { downloadDraft, draftFilesEvent, draftRequest, importDraft } from './draftFiles';
 import { DraftStaging, StageSelection } from './DraftStaging';
+import { DraftCommitControls, PendingDraftCommits } from './DraftCommit';
 import './draft-explorer.css';
 
 function useDraftDirectory(directory: string | null) {
@@ -229,9 +230,10 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
 export function DraftExplorerPage() {
   const [search, setSearch] = useSearchParams();
   return <div className="module-stack workspace">
-    <ModuleTopbar title="Source Control"><Link to="/source-control">Repository changes</Link></ModuleTopbar>
+    <ModuleTopbar title="Source Control"><Link to="/source-control/repository-changes">Repository changes</Link></ModuleTopbar>
     <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(folder ? { folder } : {})}
       actions={ids => <StageSelection ids={ids} />} />
-    <DraftStaging />
+    <DraftStaging controls={files => <DraftCommitControls files={files} />} />
+    <PendingDraftCommits />
   </div>;
 }

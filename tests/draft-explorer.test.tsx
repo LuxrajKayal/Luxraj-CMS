@@ -33,6 +33,8 @@ test('navigates an empty nested directory, imports by drop, restores Legacy and 
           ancestors: request.directory === 'nested' ? [parent, nested] : request.directory ? [parent] : [] });
       case 'fs_stage_list':
         return Promise.resolve({ files: [] });
+      case 'fs_publish_pending':
+        return Promise.resolve({ reviews: [] });
       case 'fs_mkdir':
         entries.push(nested);
         notify();

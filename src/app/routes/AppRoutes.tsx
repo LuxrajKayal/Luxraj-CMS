@@ -12,6 +12,7 @@ import { RepositoriesPage } from '../../features/workspace/RepositoriesPage';
 import { CodeEditorPage } from '../../features/workspace/CodeEditorPage';
 import { SourceControlPage } from '../../features/workspace/SourceControlPage';
 import { DraftExplorerPage } from '../../features/workspace/DraftExplorer';
+import { RepositoryExplorerPage } from '../../features/workspace/DraftCommit';
 import { SettingsLayout } from '../../features/settings/SettingsLayout';
 import { DraftManagementPage } from '../../features/settings/DraftManagementPage';
 import { StorageManagementPage } from '../../features/settings/StorageManagementPage';
@@ -74,14 +75,16 @@ export function AppRoutes() {
           </Suspense>} />
           <Route path="/chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
           <Route path="/pending-reviews" element={<Suspense fallback={<p role="status">Loading reviews…</p>}><PendingReviews /></Suspense>} />
+          <Route path="/source-control" element={<DraftExplorerPage />} />
           <Route path="/source-control/drafts" element={<DraftExplorerPage />} />
+          <Route path="/source-control/commit" element={<RepositoryExplorerPage />} />
           {githubConnectionEnabled && (
             <Route element={<WorkspaceLayout />}>
               <Route path="/repositories" element={<RepositoriesPage />} />
               <Route path="/code-editor" element={<CodeEditorPage />} />
               <Route path="/code-editor/submission" element={<SubmissionRouteRedirect to="/code-editor"/>} />
               <Route path="/file-manager/submission" element={<SubmissionRouteRedirect to="/file-manager"/>} />
-              <Route path="/source-control" element={<SourceControlPage />} />
+              <Route path="/source-control/repository-changes" element={<SourceControlPage />} />
               <Route path="/website-controls" element={<Suspense fallback={<p role="status">Loading Website Controls…</p>}>
                 <WebsiteControlsPage />
               </Suspense>} />

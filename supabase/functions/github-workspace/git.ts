@@ -204,8 +204,10 @@ export function createWorkspaceGit(get: Get) {
       });
       return { commit, entries: visible.sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1) };
     },
-    async fileTarget(repo: Repository, branch: string, path: string[], expected: string, read = false) {
-      const { base, commit, entries } = await readDirectory(repo, branch, path.slice(0, -1), expected);
+    async fileTarget(repo: Repository, branch: string, path: string[], expected: string, read = false, nested = false) {
+      const { base, commit, entries } = nested
+        ? await readPublishDirectory(repo, branch, path, expected)
+        : await readDirectory(repo, branch, path.slice(0, -1), expected);
       const entry = target(entries, path);
       return { commit, blob: entry?.sha ?? null, original: read && entry ? await rawBlob(base, entry) : null };
     },
@@ -303,6 +305,21 @@ export function createWorkspaceGit(get: Get) {
     repoPath,
     requireBranch,
   };
+
+  async function readPublishDirectory(repo: Repository, branch: string, path: string[], expected: string) {
+    if (!path.length || !filePath(path)) throw new WorkspaceError('invalid_draft_path', 400);
+    const { base, commit, sha } = await branchTree(repo, branch, expected);
+    let entries = await getTree(base, sha);
+    for (const segment of path.slice(0, -1)) {
+      const matches = entries.filter(item => item.path.normalize('NFC').toLowerCase() === segment.normalize('NFC').toLowerCase());
+      if (matches.length === 0) return { base, commit, entries: [] };
+      if (matches.length !== 1 || matches[0].path !== segment || !directory(matches[0])) {
+        throw new WorkspaceError('file_path_collision', 409, { path: path.join('/') });
+      }
+      entries = await getTree(base, matches[0].sha);
+    }
+    return { base, commit, entries };
+  }
 }
 
 export type WorkspaceGit = ReturnType<typeof createWorkspaceGit>;

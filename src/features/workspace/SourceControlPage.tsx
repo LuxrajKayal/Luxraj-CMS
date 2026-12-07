@@ -162,7 +162,7 @@ export function SourceControlPage() {
   return (
     <div className="module-stack">
       <ModuleTopbar title="Source Control">
-        <Link to="/source-control/drafts">Draft Explorer</Link>
+        <Link to="/source-control">Draft Explorer</Link>
         {repo && <span>{repo.name}</span>}
         <BranchPicker />
         <button type="button" onClick={refresh} disabled={saving}>Refresh workspace</button>

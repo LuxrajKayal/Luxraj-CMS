@@ -93,9 +93,13 @@ export type StoredFile = FileMetadata & { path: string; revision: string; origin
 export type FileInspection = { commit: string; original: FilePayload | null };
 export type FileComparison = { draft: StoredFile; original: FilePayload | null; proposed: FilePayload };
 export type ProfilePictureLocation = { repositoryId: number; branch: string; folder: string; publicPrefix: string; publicBase?: string };
-export type ReviewFile = { path: string; revision: string; digest?: string; file?: { size: number; sha256: string; originalBlob: string | null } };
+export type ReviewFile = {
+  path: string; revision: string; digest?: string;
+  file?: { size: number; sha256: string; originalBlob: string | null };
+  working?: { entryId: string; generation: string; path: string };
+};
 export type CommitReview = { id: string; repository: string; branch: string; head: string; message: string; files: ReviewFile[] };
-export type CommitReceipt = { sha: string; url: string; retained: number | null; fileCount: number; reviewId?: string };
+export type CommitReceipt = { sha: string; url: string; retained: number | null; fileCount: number; reviewId?: string; cleanupPending?: boolean };
 export type HistoryCommit = { sha: string; parents: string[]; message: string; author: string; date: string };
 export type HistoryPage = { head: string; commits: HistoryCommit[]; refs: { name: string; sha: string }[]; next: number | null };
 export type CommittedFile = { path: string; status: string; previousPath?: string };

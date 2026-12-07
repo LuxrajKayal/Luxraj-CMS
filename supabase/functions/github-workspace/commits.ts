@@ -5,18 +5,21 @@ import type { DraftLink } from '../_shared/member-contracts.ts';
 import type { ChangeScope, ChangeSets } from './change-sets.ts';
 import type { FileDrafts } from './file-drafts.ts';
 import { isCommit, WorkspaceError, type WorkspaceGit } from './git.ts';
+import type { DraftPublication } from './draft-publication.ts';
 
 type Input = { repository: Repository; scope: ChangeScope; git: WorkspaceGit; changes: ChangeSets;
-  fileDrafts?: Pick<FileDrafts, 'get' | 'loadBytes'>; check(): Promise<void> };
+  fileDrafts?: Pick<FileDrafts, 'get' | 'loadBytes'>; working?: DraftPublication; check(): Promise<void> };
 type Write = (input: object) => Promise<Response>;
+type WorkspaceWrite = (input: object, beforeWrite?: () => Promise<void>) => Promise<Response>;
 export interface CommitReviews {
   prepare(input: Input, files: ReviewFile[], message: string): Promise<CommitReview>;
-  confirm(input: Input, id: string, write: Write): Promise<CommitReceipt>;
+  confirm(input: Input, id: string, write: WorkspaceWrite): Promise<CommitReceipt>;
   reconcile(input: Input, id: string, sha: string): Promise<CommitReceipt>;
   release?(input: Input, id: string): Promise<{ released: true }>;
 }
 
-export async function checkedDrafts({ changes, fileDrafts, scope, repository, git }: Input, files: ReviewFile[], head: string) {
+export async function checkedDrafts({ changes, fileDrafts, scope, repository, git, working }: Input, files: ReviewFile[], head: string) {
+  if (working) return await working.check(files, git, repository, scope.branch, head);
   const encoder = new TextEncoder();
   async function checkFile(file: ReviewFile) {
     const fileScope = { ...scope, path: file.path };
@@ -99,7 +102,7 @@ export async function writeCommit(write: Write, review: CommitReview, additions:
 
 type Row = { id: string; repository: string; branch: string; head: string; message: string; files: ReviewFile[];
   claimed?: boolean; commit_sha?: string | null; task_links?: { task: string; submission: string }[];
-  picture_links?: { picture: string; url: string }[] };
+  picture_links?: { picture: string; url: string }[]; working_dispatched?: boolean };
 const linked = (row: Row) => !!(row.task_links?.length || row.picture_links?.length);
 function fromRow(row: Row): CommitReview {
   return { id: row.id, repository: row.repository, branch: row.branch, head: row.head, message: row.message, files: row.files };
@@ -131,7 +134,7 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
     return null;
   }
 
-  return {
+  const service: CommitReviews = {
     async prepare(input, files, message) {
       await checkLimit(files.length);
       const head = await input.git.requireBranch(input.repository, input.scope.branch);
@@ -161,6 +164,7 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
       if (formattedMessage.length > 1000) throw new WorkspaceError('invalid_commit_review', 400);
       const { data, error } = await client.from(table).insert({
         ...keys(input.scope), repository: input.repository.name, head, message: formattedMessage,
+        ...(input.working ? { working: true, expires_at: 'infinity' } : {}),
         files: await Promise.all(drafts.map(async draft => hasLinks && !('file' in draft.reviewFile)
           ? { ...draft.reviewFile, digest: await sha256(decodeBytes(draft.contents)) } : draft.reviewFile)),
         ...(hasLinks ? { task_links: [...taskLinks.values()], picture_links: [...pictureLinks.values()] } : {}),
@@ -169,13 +173,43 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
       return fromRow(data as Row);
     },
     async confirm(input, id, write) {
-      const { data, error } = await client.from(table).update({ claimed: true })
-        .match(keys(input.scope)).eq('id', id).eq('claimed', false)
-        .gt('expires_at', new Date().toISOString()).select('id,repository,branch,head,message,files,task_links,picture_links').maybeSingle();
+      const claimQuery = client.from(table).update({ claimed: true })
+        .match(keys(input.scope)).eq('id', id).eq('claimed', false).eq('working', !!input.working);
+      if (!input.working) claimQuery.gt('expires_at', new Date().toISOString());
+      const { data, error } = await claimQuery.select('id,repository,branch,head,message,files,task_links,picture_links').maybeSingle();
       if (error) throw error;
       if (!data) throw new WorkspaceError('review_expired', 409);
       const row = data as Row;
       const review = fromRow(row);
+      if (input.working) {
+        const working = input.working;
+        let dispatched = false;
+        let sha: string;
+        try {
+          await checkLimit(review.files.length);
+          if (review.repository !== input.repository.name ||
+            await input.git.requireBranch(input.repository, input.scope.branch) !== review.head) {
+            throw new WorkspaceError('branch_changed', 409);
+          }
+          const drafts = await checkedDrafts(input, review.files, review.head);
+          await input.check();
+          sha = await writeCommit(variables => write(variables, async () => {
+            await checkLimit(review.files.length);
+            await working.dispatch(id, input.scope.userId);
+            dispatched = true;
+          }), review, drafts.map(draft => ({ path: draft.reviewFile.path, contents: draft.contents })));
+        } catch (failure) {
+          if (!dispatched || (failure instanceof WorkspaceError && failure.code !== 'commit_unknown')) {
+            await working.cancel(id, input.scope.userId, true).catch(() => undefined);
+          }
+          throw failure;
+        }
+        try { return await service.reconcile(input, id, sha); }
+        catch {
+          return { sha, url: `https://github.com/${review.repository}/commit/${sha}`, retained: null,
+            fileCount: review.files.length, reviewId: id, cleanupPending: true };
+        }
+      }
       const hasLinks = linked(row);
       await checkLimit(review.files.length);
       if (review.repository !== input.repository.name ||
@@ -212,17 +246,18 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
     async reconcile(input, id, sha) {
       if (!isCommit(sha)) throw new WorkspaceError('commit_unverified', 409);
       const { data, error } = await client.from(table)
-        .select('id,repository,branch,head,message,files,claimed,commit_sha,task_links,picture_links')
-        .match(keys(input.scope)).eq('id', id).eq('claimed', true).maybeSingle();
+        .select('id,repository,branch,head,message,files,claimed,commit_sha,task_links,picture_links,working_dispatched')
+        .match(keys(input.scope)).eq('id', id).eq('claimed', true).eq('working', !!input.working).maybeSingle();
       if (error) throw error;
       if (!data) throw new WorkspaceError('review_expired', 409);
       const row = data as Row;
       const review = fromRow(row);
       if (review.repository !== input.repository.name ||
+          (input.working && !row.working_dispatched) ||
           (row.commit_sha && row.commit_sha !== sha)) throw new WorkspaceError('commit_unverified', 409);
       await input.check();
       const hasLinks = linked(row);
-      if (hasLinks) {
+      if (hasLinks || input.working) {
         const head = await input.git.requireBranch(input.repository, input.scope.branch);
         if (head !== sha) {
           const response = await input.git.get(input.git.repoPath(input.repository) + '/compare/' + sha + '...' + head + '?per_page=1');
@@ -275,13 +310,24 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
         if (source !== draft.proposedSource) throw new WorkspaceError('commit_unverified', 409);
       }
       await input.check();
+      if (input.working) {
+        let cleanupPending = true;
+        let retained: number | null = null;
+        try {
+          const result = await input.working.record(id, input.scope.userId, sha);
+          cleanupPending = result.cleanupPending;
+          retained = review.files.length - result.removed;
+        } catch { /* A later reconcile can retry local cleanup. */ }
+        return { sha, url: `https://github.com/${review.repository}/commit/${sha}`,
+          retained, cleanupPending, fileCount: review.files.length, reviewId: id };
+      }
       const retained = await record(id, input.scope.userId, sha, hasLinks);
       return { sha, url: `https://github.com/${review.repository}/commit/${sha}`,
         retained, fileCount: review.files.length, reviewId: id };
     },
     async release(input, id) {
       const report = await client.from(table).select('repository,head,task_links,picture_links')
-        .match(keys(input.scope)).eq('id', id).eq('claimed', true).is('commit_sha', null)
+        .match(keys(input.scope)).eq('id', id).eq('working', false).eq('claimed', true).is('commit_sha', null)
         .lt('claimed_at', new Date(Date.now() - 10 * 60 * 1000).toISOString()).maybeSingle();
       if (report.error) throw report.error;
       const row = report.data as Row | null;
@@ -295,4 +341,5 @@ export function createCommitReviews(client: SupabaseClient, commitLimit = async 
       return { released: true };
     },
   };
+  return service;
 }

@@ -6,6 +6,7 @@ import { createChangeSets } from './change-sets.ts';
 import { createCommitReviews } from './commits.ts';
 import { createFileDrafts } from './file-drafts.ts';
 import { createDraftFilesystem } from './draft-filesystem.ts';
+import { createDraftPublication } from './draft-publication.ts';
 import { createInjectorStore } from './injector.ts';
 import { createMaintenanceStore, createWebsiteStore } from './website-controls.ts';
 import { createMembers } from './members.ts';
@@ -47,11 +48,13 @@ function configure() {
   }
 
   const members = createMembers(client);
+  const filesystem = createDraftFilesystem(client, serviceKey);
   return createWorkspaceHandler({
     origin,
     changes: createChangeSets(client),
     fileDrafts: createFileDrafts(client),
-    filesystem: createDraftFilesystem(client, serviceKey),
+    filesystem,
+    draftPublication: createDraftPublication(client, filesystem),
     commits: createCommitReviews(client, getCommitLimit, members.validateSubmission),
     members,
     nativeApps: createNativeApps(client),

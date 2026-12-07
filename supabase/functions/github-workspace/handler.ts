@@ -11,7 +11,8 @@ import { websiteControls, runMaintenance, type createWebsiteStore, type createMa
 import type { MemberRequest } from '../_shared/member-contracts.ts';
 import type { createMembers } from './members.ts';
 import type { createNativeApps } from './native-apps.ts';
-import type { createDraftFilesystem } from './draft-filesystem.ts';
+import { filePath } from '../_shared/file-bytes.ts';
+import type { DraftPublication } from './draft-publication.ts';
 
 export interface Dependencies {
   origin: string;
@@ -27,7 +28,8 @@ export interface Dependencies {
   savePreference(userId: string, selection: Selection): Promise<void>;
   changes?: ChangeSets;
   fileDrafts?: FileDrafts;
-  filesystem?: ReturnType<typeof createDraftFilesystem>;
+  filesystem?(body: Record<string, unknown>): Promise<object>;
+  draftPublication?: DraftPublication;
   commits?: CommitReviews;
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
@@ -90,6 +92,62 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (typeof action === 'string' && action.startsWith('fs_publish_')) {
+        const working = deps.draftPublication;
+        if (!working) throw new Error('Draft publication unavailable.');
+        if (action === 'fs_publish_pending') return json({ reviews: await working.pending(userId) });
+        if (action === 'fs_publish_cancel') {
+          if (!isRevision(body.reviewId)) return json({ error: 'invalid_request' }, 400);
+          return json({ cancelled: await working.cancel(body.reviewId, userId) });
+        }
+        if (action !== 'fs_publish_repositories' && !positiveId(body.repositoryId)) return json({ error: 'invalid_request' }, 400);
+        const remote = await deps.openGit();
+        const repositories = await remote.repositories();
+        if (action === 'fs_publish_repositories') {
+          await remote.checkConnection();
+          return json({ repositories });
+        }
+        const repository = repositories.find(item => item.id === body.repositoryId);
+        if (!repository) return json({ error: 'repository_out_of_scope' }, 403);
+        const git = await remote.forRepository(repository.id);
+        async function check() {
+          await remote.checkConnection();
+          if (!await deps.isAdmin(userId!)) throw new WorkspaceError('forbidden', 403);
+        }
+        if (action === 'fs_publish_branches') {
+          const branches = await git.branches(repository);
+          await check();
+          return json({ branches });
+        }
+        if (!isBranch(body.branch)) return json({ error: 'invalid_request' }, 400);
+        if (action === 'fs_publish_tree' || action === 'fs_publish_review') {
+          if (!filePath(body.directory)) return json({ error: 'invalid_draft_path' }, 400);
+          if (action === 'fs_publish_tree') {
+            const result = await git.fileManagerTree(repository, body.branch, body.directory);
+            await check();
+            return json(result);
+          }
+        }
+        const { commits, changes } = deps;
+        if (!commits || !changes) throw new Error('Commit service unavailable.');
+        const input = { repository, git, changes, working, check, scope: { userId, repositoryId: repository.id, branch: body.branch } };
+        if (action === 'fs_publish_review') {
+          if (typeof body.message !== 'string' || !body.message.trim() || body.message.length > 1000 ||
+            !Array.isArray(body.revisions) || body.revisions.length < 1 || !body.revisions.every(isRevision) ||
+            new Set(body.revisions).size !== body.revisions.length) return json({ error: 'invalid_commit_review' }, 400);
+          const maximumFiles = await deps.commitLimit?.get() ?? 20;
+          if (body.revisions.length > maximumFiles) return json({ error: 'commit_limit_exceeded', maximumFiles }, 409);
+          return json(await commits.prepare(input, await working.select(body.revisions, body.directory), body.message));
+        }
+        if (!isRevision(body.reviewId)) return json({ error: 'invalid_request' }, 400);
+        if (action === 'fs_publish_reconcile' && isCommit(body.sha)) return json(await commits.reconcile(input, body.reviewId, body.sha));
+        if (action === 'fs_publish_confirm' && remote.write) return json(await commits.confirm(input, body.reviewId,
+          (variables, beforeWrite) => remote.write!(repository.id, variables, async () => {
+            await check();
+            await beforeWrite?.();
+          })));
+        return json({ error: 'invalid_request' }, 400);
+      }
       if (typeof action === 'string' && action.startsWith('fs_')) {
         if (!deps.filesystem) throw new Error('Draft filesystem unavailable.');
         return json(await deps.filesystem(body));
