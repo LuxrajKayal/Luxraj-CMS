@@ -10,7 +10,6 @@ import {
 import { WorkspaceLayout } from '../../features/workspace/WorkspaceLayout';
 import { RepositoriesPage } from '../../features/workspace/RepositoriesPage';
 import { CodeEditorPage } from '../../features/workspace/CodeEditorPage';
-import { DraftCodeEditorPage } from '../../features/workspace/WorkingDraftEditor';
 import { SourceControlPage } from '../../features/workspace/SourceControlPage';
 import { DraftExplorerPage } from '../../features/workspace/DraftExplorer';
 import { RepositoryExplorerPage } from '../../features/workspace/DraftCommit';
@@ -23,12 +22,11 @@ import { MaintenancePage } from '../../features/settings/MaintenancePage';
 import { lazy, Suspense } from 'react';
 
 function SubmissionRouteRedirect({to}:{to:string}){const {search}=useLocation();return <Navigate to={to+search} replace/>;}
-function CodeEditorEntry() {
+function CodeEditorRepositoryRedirect() {
   const { search, state } = useLocation();
   const params = new URLSearchParams(search);
-  return params.get('source') === 'repository' || state?.editorTarget
-    ? <Navigate to={'/code-editor/repository' + search} state={state} replace />
-    : <DraftCodeEditorPage />;
+  params.set('source', 'repository');
+  return <Navigate to={'/code-editor?' + params.toString()} state={state} replace />;
 }
 const ChatPage = lazy(() => import('../../features/chat/ChatPage'));
 const CodeInjectorPage = lazy(() => import('../../features/code-injector/CodeInjectorPage'));
@@ -93,13 +91,13 @@ export function AppRoutes() {
           <Route path="/source-control" element={<DraftExplorerPage />} />
           <Route path="/source-control/drafts" element={<DraftExplorerPage />} />
           <Route path="/source-control/commit" element={<RepositoryExplorerPage />} />
-          <Route path="/code-editor" element={<CodeEditorEntry />} />
+          <Route path="/code-editor" element={<CodeEditorPage />} />
+          <Route path="/code-editor/repository" element={<CodeEditorRepositoryRedirect />} />
+          <Route path="/code-editor/submission" element={<SubmissionRouteRedirect to="/code-editor"/>} />
           <Route path="/file-manager" element={<FileManagerEntry />} />
           {githubConnectionEnabled && (
             <Route element={<WorkspaceLayout />}>
               <Route path="/repositories" element={<RepositoriesPage />} />
-              <Route path="/code-editor/repository" element={<CodeEditorPage independent />} />
-              <Route path="/code-editor/submission" element={<SubmissionRouteRedirect to="/code-editor"/>} />
               <Route path="/file-manager/submission" element={<SubmissionRouteRedirect to="/file-manager"/>} />
               <Route path="/source-control/repository-changes" element={<SourceControlPage />} />
               <Route path="/website-controls" element={<Suspense fallback={<p role="status">Loading Website Controls…</p>}>

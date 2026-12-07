@@ -1,374 +1,461 @@
-import { useCallback, useEffect, useId, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { ChevronDown, ChevronRight, Code2, FileCode2, Files, Folder as FolderIcon, FolderOpen, GitBranch, History, Maximize, Minimize2, PanelRight, RefreshCw, Search, Settings } from 'lucide-react';
-import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
-import { ChangedFiles, DraftDiff } from './SourceControlPage';
-import { HistoryDiff, HistoryPanel, type HistoryFile } from './HistoryPanel';
-import type { CommitReceipt, DraftSummary } from '../../../supabase/functions/_shared/workspace-contracts';
-import { workspaceError, workspaceRequest, type Directory, type Selection, type TreeEntry } from './api';
-import { BranchPicker, useWorkspace } from './WorkspaceLayout';
-import { DraftEditor } from './DraftEditor';
-import { EditorDraftStaging, RepositoryWorkingEditor } from './WorkingDraftEditor';
-import {SubmittedDraftEditor,submissionTarget} from '../people/SubmissionPublishPage';
-import {FileWorkspacePicker} from '../file-manager/FileDestination';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Link, useLocation, useSearchParams, useOutletContext } from 'react-router';
+import { ChevronDown, ChevronRight, Code2, FileCode2, Files, Folder, FolderOpen, GitBranch, GitGraph, Maximize, Minimize2, Moon, PanelLeft, Pencil, RefreshCw, Save, Search, Settings, Sun, X, Lock, Diff } from 'lucide-react';
+import { UniversalFilePicker } from '../file-manager/UniversalFilePicker';
+import { listStorage, openDraftById, openStorageFile, saveOpenedDraft, saveRepositoryTemp, tempPath, type OpenDocument, type StorageLocation } from '../file-manager/editorStorage';
+import { draftFilesEvent, draftRequest, readDraftText } from './draftFiles';
+import { workspaceError, workspaceRequest, type TreeEntry } from './api';
 import { useEditBuffers } from './EditBuffers';
+import { EditorThemeContext } from './EditorTheme';
+import { EditorSourceControl, RepositoryScopeFields } from './EditorSourceControl';
+import { HistoryDiff, HistoryPanel, type HistoryFile } from './HistoryPanel';
+import { DraftDiff } from './SourceControlPage';
+import { SubmittedDraftEditor, submissionTarget } from '../people/SubmissionPublishPage';
+import { displayLocation, hasEditorChange, nameOf, sameStorage, withinRoot, type EditorDocument, type PendingEditorCommit, type WorkspaceRoot } from './editorSession';
+import type { EditorCommitResult } from '../../../supabase/functions/_shared/editor-publication';
+import type { RepositoryScope } from '../file-manager/editorStorage';
+import type { WorkspaceContext } from './WorkspaceLayout';
+import '../website-controls/website-controls.css';
 import './code-editor.css';
 
-type Context = { repositoryId: number; branch: string };
-type OpenFile = (path: string[]) => void;
-
-type TreePresentation = {
-  active: string; dirty: Set<string>; drafts: Set<string>;
-  onDirectory(path: string[], commit: string, entries: TreeEntry[]): void;
-};
-function fileLanguage(path: string) {
+const MonacoSource = lazy(() => import('./MonacoViews').then(module => ({ default: module.MonacoSource })));
+const MonacoDiff = lazy(() => import('./MonacoViews').then(module => ({ default: module.MonacoDiff })));
+const activities = [
+  { id: 'files', name: 'Explorer', icon: Files },
+  { id: 'search', name: 'Search', icon: Search },
+  { id: 'changes', name: 'Source Control', icon: GitBranch },
+  { id: 'graph', name: 'Commit Graph', icon: GitGraph },
+] as const;
+type Activity = typeof activities[number]['id'];
+type Compare = { kind: 'working'; id: string } | { kind: 'external'; id: string; original: string; proposed: string; label: string } |
+  { kind: 'history'; scope: RepositoryScope; file: HistoryFile } | { kind: 'legacy'; scope: RepositoryScope; path: string };
+type Popup = { kind: 'file' | 'folder' } | { kind: 'save'; id: string };
+function language(path: string) {
   return /\.html?$/i.test(path) ? 'HTML' : /\.css$/i.test(path) ? 'CSS' :
     /\.(js|mjs|cjs)$/i.test(path) ? 'JavaScript' : /\.jsonc?$/i.test(path) ? 'JSON' :
     /\.(md|markdown)$/i.test(path) ? 'Markdown' : /\.(ts|tsx)$/i.test(path) ? 'TypeScript' : 'Plain text';
 }
-function FileRow({ path, openFile, active, dirty, drafts, detail }: {
-  path: string[]; openFile: OpenFile; detail?: boolean;
-} & Pick<TreePresentation, 'active' | 'dirty' | 'drafts'>) {
-  const full = path.join('/');
-  const state = dirty.has(full) ? 'Unsaved changes' : drafts.has(full) ? 'Saved draft' : '';
-  return <button type="button" className="ide-file-row" aria-label={path.at(-1)}
-    aria-current={active === full ? 'true' : undefined} title={full + (state ? ' · ' + state : '')} onClick={() => openFile(path)}>
-    <FileCode2 size={16} className={'ide-file-icon ide-language-' + fileLanguage(full).toLowerCase().replace(' ', '-')} aria-hidden="true" />
-    <span className="ide-file-name">{path.at(-1)}{detail && path.length > 1 && <small>{path.slice(0, -1).join('/')}</small>}</span>
-    {state && <span className={dirty.has(full) ? 'ide-dirty-mark' : 'ide-draft-mark'} aria-hidden="true">{dirty.has(full) ? '●' : 'M'}</span>}
+const locationKey = (location: StorageLocation) => JSON.stringify(location.provider === 'repository' ?
+  [location.provider, location.scope.repositoryId, location.scope.branch, location.path] : [location.provider, location.path]);
+const sameLocation = (a: StorageLocation, b: StorageLocation) => sameStorage(a, b) && a.path.join('/') === b.path.join('/');
+function rootName(root: WorkspaceRoot) {
+  return root.location.path.at(-1) ?? (root.location.provider === 'repository' ? root.location.scope.repository.split('/').at(-1)! : 'Drafts');
+}
+type TreeProps = { location: StorageLocation; documents: EditorDocument[]; active: string | null; open(location: StorageLocation): void;
+  onLoaded(location: StorageLocation, entries: TreeEntry[]): void; refresh: number };
+function FileNode({ location, documents, active, open }: Pick<TreeProps, 'location' | 'documents' | 'active' | 'open'>) {
+  const item = documents.find(item => sameLocation(displayLocation(item.document), location) || sameLocation(item.document.location, location));
+  const name = location.path.at(-1) ?? '';
+  return <button type="button" className="ide-file-row" title={location.path.join('/')} aria-current={item?.document.id === active ? 'true' : undefined} onClick={() => open(location)}>
+    <FileCode2 size={15} className={'ide-file-icon ide-language-' + language(name).toLowerCase().replace(' ', '-')}/>
+    <span className="ide-file-name">{name}</span>
+    {item && hasEditorChange(item) && <span className="ide-dirty-mark">{item.current !== item.document.source ? '●' : 'M'}</span>}
   </button>;
 }
-function DirectoryList({ context, path, commit, entries, openFile, ...presentation }: {
-  context: Context; path: string[]; commit: string; entries: TreeEntry[]; openFile: OpenFile;
-} & TreePresentation) {
-  if (!entries.length) return <p className="ide-muted">No folders or supported source files here.</p>;
-  return <ul className="source-tree ide-tree">
-    {entries.slice().sort((a,b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'folder' ? -1 : 1).map(entry => <li key={entry.name}>
-      {entry.kind === 'folder'
-        ? <Folder context={context} path={[...path, entry.name]} commit={commit} openFile={openFile} {...presentation} />
-        : <FileRow path={[...path, entry.name]} openFile={openFile} {...presentation} />}
-    </li>)}
-  </ul>;
-}
-function Folder({ context, path, commit, openFile, ...presentation }: {
-  context: Context; path: string[]; commit: string; openFile: OpenFile;
-} & TreePresentation) {
-  const [expanded, setExpanded] = useState(false);
+function FolderNode({ location, documents, active, open, onLoaded, refresh, root = false }: TreeProps & { root?: boolean }) {
+  const [expanded, setExpanded] = useState(root);
   const [entries, setEntries] = useState<TreeEntry[] | null>(null);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  async function toggle() {
-    if (expanded) { setExpanded(false); return; }
-    setExpanded(true);
-    if (entries) return;
+  const [attempt, setAttempt] = useState(0);
+  const key = locationKey(location);
+  useEffect(() => {
+    if (!expanded) return;
+    const controller = new AbortController();
     setError('');
-    setLoading(true);
-    try {
-      const result = await workspaceRequest({ action: 'tree', ...context, path, commit });
-      setEntries(result.entries);
-      presentation.onDirectory(path, commit, result.entries);
-    } catch (error) { setError(workspaceError(error)); }
-    finally { setLoading(false); }
-  }
+    listStorage(location, controller.signal).then(result => {
+      if (!controller.signal.aborted) { setEntries(result.entries); onLoaded(location, result.entries); }
+    }).catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
+    return () => controller.abort();
+    // key captures the stable provider/scope/path; tree state stays mounted on sidebar changes.
+  }, [key, expanded, refresh, attempt, onLoaded]);
   return <>
-    <button type="button" className="ide-folder-row" aria-expanded={expanded} onClick={() => void toggle()} disabled={loading}>
-      {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-      {expanded ? <FolderOpen size={16} className="ide-folder-icon" aria-hidden="true" /> : <FolderIcon size={16} className="ide-folder-icon" aria-hidden="true" />}
-      <span>{path.at(-1)}</span>
+    <button type="button" className="ide-folder-row" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}
+      {expanded ? <FolderOpen size={15} className="ide-folder-icon"/> : <Folder size={15} className="ide-folder-icon"/>}
+      <span className="ide-file-name">{location.path.at(-1) ?? (location.provider === 'repository' ? location.scope.repository.split('/').at(-1) : 'Drafts')}</span>
     </button>
     {expanded && <>
-      {loading && <p role="status">Loading folder…</p>}
-      {error && <p role="alert">{error}</p>}
-      {entries && <DirectoryList {...{ context, path, commit, entries, openFile }} {...presentation} />}
+      {error && <p role="alert">{error} <button type="button" onClick={() => setAttempt(value => value + 1)}>Retry</button></p>}
+      {!entries && !error && <p className="ide-muted" role="status">Loading files…</p>}
+      {entries && <ul className="source-tree ide-tree">{entries.map(entry => {
+        const child = { ...location, path: [...location.path, entry.name] };
+        return <li key={entry.name}>{entry.kind === 'folder' ? <FolderNode {...{ location: child, documents, active, open, onLoaded, refresh }}/>
+          : <FileNode {...{ location: child, documents, active, open }}/>}</li>;
+      })}</ul>}
     </>}
   </>;
 }
 
-function Explorer({ selection, repository, independent }: { selection: Selection & { branch: string }; repository: string; independent: boolean }) {
-  const tabGroupId = useId();
-  const { repositoryId, branch } = selection;
+export function CodeEditorPage(_props: { independent?: boolean } = {}) {
+  const { unified: session, setUnified, buffers, remove, recoveryError, editing, positions } = useEditBuffers();
+  const context = useOutletContext<WorkspaceContext | null>();
   const location = useLocation();
-  const navigate = useNavigate();
-  const [params,setParams]=useSearchParams();
-  const submission=submissionTarget(params);
-  const submissionKey=submission?JSON.stringify([submission.submission,submission.file]):'';
-  const [showSubmission,setShowSubmission]=useState(!!submission);
-  const [submissionName,setSubmissionName]=useState('');
-  const target = location.state?.editorTarget;
-  const targetPath = target?.repositoryId === repositoryId && target.branch === branch && typeof target.path === 'string' &&
-    target.path.length > 0 && target.path.length <= 1024 ? target.path : null;
-  const targetReview = targetPath && target.review === true ? targetPath : null;
-  const { views, putView, buffers, positions, editing } = useEditBuffers();
-  const workspaceKey = JSON.stringify([repositoryId, branch]);
-  const savedView = views[workspaceKey];
-  const [tree, setTree] = useState<Directory | null>(null);
-  const [treeError, setTreeError] = useState('');
-  const [file, setFile] = useState<string[] | null>(() => targetPath?.split('/') ?? savedView?.file ?? null);
+  const [params, setParams] = useSearchParams();
+  const submission = submissionTarget(params);
+  const [showSubmission, setShowSubmission] = useState(!!submission);
+  const [submissionName, setSubmissionName] = useState('');
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [compare, setCompare] = useState<Compare | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [diff, setDiff] = useState<string | null>(() => targetPath ? targetReview : savedView?.diff ?? null);
-  const [historyDiff, setHistoryDiff] = useState<HistoryFile | null>(() => targetPath ? null : savedView?.historyDiff ?? null);
-  const [tab, setTab] = useState<'changes' | 'history'>(() => targetReview ? 'changes' : savedView?.tab ?? 'changes');
-  const [receipt, setReceipt] = useState<CommitReceipt | null>(null);
-  const [syncingReceipt, setSyncingReceipt] = useState(false);
-  const [receiptError, setReceiptError] = useState('');
   const [historyVersion, setHistoryVersion] = useState(0);
-  const [changesVersion, setChangesVersion] = useState(0);
-  const [showFiles, setShowFiles] = useState(() => savedView?.showFiles ?? true);
-  const [showChanges, setShowChanges] = useState(() =>
-    targetReview ? !(window.matchMedia?.('(max-width: 48rem)').matches ?? false)
-      : savedView?.showChanges ?? false);
-  const [focus, setFocus] = useState(() => targetReview ? false : savedView?.focus ?? false);
-  const { refresh: refreshWorkspace, saving } = useWorkspace();
-  const commit = tree?.commit;
-  const [changesSide, setChangesSide] = useState<'left' | 'right'>(() => targetReview ? 'right' : savedView?.changesSide ?? (savedView?.showChanges ? 'right' : 'left'));
-  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [loaded, setLoaded] = useState<Record<string, { commit: string; entries: TreeEntry[] }>>({});
-  const [draftPaths, setDraftPaths] = useState<string[]>([]);
-  const onDirectory = useCallback((path: string[], head: string, entries: TreeEntry[]) => {
-    setLoaded(current => ({ ...current, [path.join('/')]: { commit: head, entries } }));
+  const [loaded, setLoaded] = useState<Record<string, StorageLocation[]>>({});
+  const [sidebarWidth, setSidebarWidth] = useState(244);
+  const [warning, setWarning] = useState<{ id: string; generation: string; text: string } | null>(null);
+  const dismissed = useRef('');
+  const menu = useRef<HTMLDetailsElement>(null);
+  const latest = useRef(session);
+  latest.current = session;
+  const legacyBuffers = useRef(buffers);
+  legacyBuffers.current = buffers;
+  const legacyEditing = useRef(editing);
+  legacyEditing.current = editing;
+  const legacyPositions = useRef(positions);
+  legacyPositions.current = positions;
+  const routeHandled = useRef('');
+  const openSequence = useRef(0);
+  const active = session.documents.find(item => item.document.id === session.active);
+  const currentDocument = active?.document;
+  const count = session.documents.filter(hasEditorChange).length;
+  const switchActivity = (activity: Activity) => setUnified(old => ({ ...old, activity, focus: false, sidebar: old.activity === activity ? !old.sidebar : true }));
+  const updateDoc = useCallback((id: string, change: (item: EditorDocument) => EditorDocument) =>
+    setUnified(old => ({ ...old, documents: old.documents.map(item => item.document.id === id ? change(item) : item) })), [setUnified]);
+  const onLoaded = useCallback((location: StorageLocation, entries: TreeEntry[]) => {
+    setLoaded(old => ({ ...old, [locationKey(location)]: entries.filter(item => item.kind === 'file').map(item => ({ ...location, path: [...location.path, item.name] })) }));
   }, []);
-  const onDrafts = useCallback((files: DraftSummary[]) => setDraftPaths(files.map(item => item.path)), []);
-  const dirty = new Set(Object.keys(buffers).flatMap(key => {
-    try {
-      const [repo, ref, path] = JSON.parse(key);
-      return repo === repositoryId && ref === branch && typeof path === 'string' ? [path] : [];
-    } catch { return []; }
-  }));
-  const presentation: TreePresentation = { active: file?.join('/') ?? '', dirty, drafts: new Set(draftPaths), onDirectory };
-  const searchable = new Map<string, string[]>();
-  if (tree) {
-    const folders = { ...loaded, '': { commit: tree.commit, entries: tree.entries } };
-    for (const [folder, listing] of Object.entries(folders)) {
-      if (listing.commit !== tree.commit) continue;
-      for (const entry of listing.entries) if (entry.kind === 'file') {
-        const path = [...(folder ? folder.split('/') : []), entry.name];
-        searchable.set(path.join('/'), path);
-      }
-    }
+
+  function acceptDocument(doc: OpenDocument, selection: StorageLocation, seq: number, force = false) {
+    const legacyKey = doc.provider === 'repository' ? JSON.stringify([doc.location.scope.repositoryId, doc.location.scope.branch, doc.location.path.join('/')]) : doc.id;
+    const legacy = legacyBuffers.current[legacyKey];
+    const validLegacy = !doc.temp && doc.provider === 'repository' ? legacy?.commit === doc.version.commit : doc.provider === 'draft' && legacy?.baseline?.entry.generation === doc.draft.entry.generation;
+    const item: EditorDocument = { document: doc, current: validLegacy && legacy ? legacy.source : doc.source,
+      comparisonBase: doc.provider === 'repository' ? doc.version.source : doc.source, readOnly: !legacyEditing.current[legacyKey],
+      position: legacyPositions.current[legacyKey] };
+    setUnified(old => {
+      const exists = old.documents.some(value => value.document.id === doc.id);
+      const selected = seq === openSequence.current;
+      return { ...old, documents: exists ? force ? old.documents.map(value => value.document.id === doc.id ? item : value) : old.documents : [...old.documents, item],
+        ...(selected ? { active: doc.id, root: withinRoot(old.root, selection) ? old.root : { location: selection, kind: 'file' },
+          activity: 'files', sidebar: true, ...(doc.provider === 'repository' ? { graphScope: doc.location.scope } : {}) } : {}) };
+    });
+    if (validLegacy && legacy) remove(legacyKey, legacy);
+    if (seq === openSequence.current) { setShowSubmission(false); setCompare(null); }
   }
-  const results = [...searchable.values()].filter(path => path.join('/').toLowerCase().includes(search.trim().toLowerCase()));
-  const fileKey = file ? JSON.stringify([repositoryId, branch, file.join('/')]) : '';
-  const cursor = positions[fileKey]?.selection;
-  const SourceEditor = independent ? RepositoryWorkingEditor : DraftEditor;
-  const activeSubmission=!!submission&&showSubmission;
-  const activeDocument = !!file && !activeSubmission && !diff && !historyDiff;
-  useEffect(()=>{if(submissionKey){setSubmissionName('');setShowSubmission(true);setDiff(null);setHistoryDiff(null);setFocus(false);setShowFiles(true);}},[submissionKey]);
-  function openActivity(view: 'files' | 'search' | 'changes' | 'history') {
-    setFocus(false);
-    if (view === 'files' || view === 'search') {
-      const same = showFiles && !focus && searchOpen === (view === 'search');
-      setSearchOpen(view === 'search');
-      setShowFiles(!same);
-      if (changesSide === 'left') setShowChanges(false);
-    } else {
-      const same = showChanges && !focus && changesSide === 'left' && tab === view;
-      setTab(view);
-      setChangesSide('left');
-      setShowFiles(false);
-      setShowChanges(!same);
+  async function openFile(selection: StorageLocation) {
+    const seq = ++openSequence.current;
+    setError('');
+    const found = latest.current.documents.find(item => sameLocation(displayLocation(item.document), selection) || sameLocation(item.document.location, selection));
+    if (found) {
+      setUnified(old => ({ ...old, active: found.document.id, root: withinRoot(old.root, selection) ? old.root : { location: selection, kind: 'file' } }));
+      setCompare(null); setShowSubmission(false); return;
     }
+    const doc = await openStorageFile(selection);
+    acceptDocument(doc, selection, seq);
   }
-
-  useEffect(() => {
-    if (target) void navigate(location.pathname, { replace: true, state: null });
-  }, [target, location.pathname, navigate]);
-
-  // This state lives above the route, so leaving for Settings does not reset the editor.
-  useEffect(() => {
-    putView(workspaceKey, { file, diff, historyDiff, tab, showFiles, showChanges, focus, changesSide });
-  }, [workspaceKey, file, diff, historyDiff, tab, showFiles, showChanges, focus, changesSide, putView]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    workspaceRequest({ action: 'tree', repositoryId, branch, path: [] }, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setTree(result); })
-      .catch(error => { if (!controller.signal.aborted) setTreeError(workspaceError(error)); });
-    return () => controller.abort();
-  }, [repositoryId, branch, refresh]);
-
-  function openFile(path: string[]) {
+  async function openFolder(selection: StorageLocation) {
+    await listStorage(selection);
+    setLoaded({});
+    setUnified(old => ({ ...old, root: { location: selection, kind: 'folder' }, activity: 'files', sidebar: true,
+      ...(selection.provider === 'repository' ? { graphScope: selection.scope } : {}) }));
+  }
+  async function openDraft(id: string) {
+    const seq = ++openSequence.current;
+    const doc = await openDraftById(id);
+    acceptDocument(doc, displayLocation(doc), seq);
+  }
+  function safeOpen(selection: StorageLocation) { void openFile(selection).catch(error => setError(workspaceError(error))); }
+  function selectDocument(id: string) {
+    setUnified(old => ({ ...old, active: id }));
+    setCompare(null); setShowSubmission(false);
+  }
+  function closeDocument(item: EditorDocument) {
+    if (item.current !== item.document.source && !window.confirm('Discard unsaved changes to ' + nameOf(item) + '?')) return;
+    setUnified(old => {
+      const remaining = old.documents.filter(value => value.document.id !== item.document.id);
+      return { ...old, documents: remaining, active: old.active === item.document.id ? remaining.at(-1)?.document.id ?? null : old.active };
+    });
+    if (compare && 'id' in compare && compare.id === item.document.id) setCompare(null);
+  }
+  function closeSubmission() {
     setShowSubmission(false);
-    setFile([...path]);
-    setDiff(null);
-    setHistoryDiff(null);
-    if (window.matchMedia?.('(max-width: 48rem)').matches) setShowFiles(false);
+    setParams(old => { const next = new URLSearchParams(old); next.delete('submission'); next.delete('file'); return next; }, { replace: true });
   }
-
-  function refreshTree() {
-    setLoaded({});
-    setFile(null);
-    setTree(null);
-    setTreeError('');
-    setRefresh(current => current + 1);
+  function toggleTheme() {
+    const theme = latest.current.theme === 'dark' ? 'light' : 'dark';
+    setUnified(old => ({ ...old, theme }));
+    try { localStorage.setItem('luxraj-editor-theme', theme); } catch { /* optional display preference */ }
   }
-
-  function committed(result: CommitReceipt) {
-    setReceiptError('');
-    setReceipt(result);
-    setDiff(null);
-    setHistoryDiff(null);
-    setChangesVersion(value => value + 1);
-    setHistoryVersion(value => value + 1);
-    setLoaded({});
-    setTree(null);
-    setTreeError('');
-    setRefresh(value => value + 1);
+  function choosePopup(kind: 'file' | 'folder' | 'save') {
+    if (menu.current) menu.current.open = false;
+    if (kind === 'save') {
+      if (latest.current.active) setPopup({ kind: 'save', id: latest.current.active });
+    } else setPopup({ kind });
   }
-
-  async function retryDraftStatus() {
-    if (!receipt?.reviewId || syncingReceipt) return;
-    setSyncingReceipt(true);
-    setReceiptError('');
-    try {
-      const updated = await workspaceRequest({
-        action: 'reconcile_commit', repositoryId, branch, reviewId: receipt.reviewId, sha: receipt.sha,
-      });
-      setReceipt(updated);
-      setChangesVersion(value => value + 1);
-    } catch (error) {
-      setReceiptError(workspaceError(error));
-    } finally {
-      setSyncingReceipt(false);
+  useEffect(() => {
+    if (submission) { setShowSubmission(true); setCompare(null); setSubmissionName(''); }
+  }, [submission?.submission, submission?.file]);
+  useEffect(() => {
+    // Existing deep links stay valid, but they all enter this same workbench.
+    const target = location.state?.editorTarget as { repositoryId: number; branch: string; path: string; review?: boolean } | undefined;
+    const draft = params.get('draft'), folder = params.get('folder');
+    const explicitRepository = params.get('source') === 'repository';
+    const key = JSON.stringify([location.key, draft, folder, explicitRepository, target]);
+    if (routeHandled.current === key || submission) return;
+    routeHandled.current = key;
+    let cancelled = false;
+    async function run() {
+      if (draft) { await openDraft(draft); return; }
+      if (folder) {
+        const result = await draftRequest({ action: 'fs_list', directory: folder });
+        if (!cancelled) await openFolder({ provider: 'draft', path: result.ancestors.map(item => item.name) });
+        return;
+      }
+      if (!target && !explicitRepository) return;
+      const workspace = context?.workspace.selection ? context.workspace : await workspaceRequest({ action: 'load' });
+      if (cancelled) return;
+      const id = target?.repositoryId ?? workspace.selection?.repositoryId;
+      const branch = target?.branch ?? workspace.selection?.branch;
+      const repository = workspace.repositories.find(item => item.id === id);
+      if (!repository || !branch) { setPopup({ kind: 'folder' }); return; }
+      const scope = { repositoryId: repository.id, repository: repository.name, branch };
+      if (target?.review) { setCompare({ kind: 'legacy', scope, path: target.path }); setUnified(old => ({ ...old, graphScope: scope })); }
+      else if (target?.path) await openFile({ provider: 'repository', scope, path: target.path.split('/') });
+      else await openFolder({ provider: 'repository', scope, path: [] });
     }
-  }
+    void run().catch(error => { if (!cancelled) setError(workspaceError(error)); });
+    return () => { cancelled = true; };
+  }, [location.key, params.toString(), context?.workspace.selection?.repositoryId, context?.workspace.selection?.branch]);
+  useEffect(() => {
+    let chord = 0;
+    function keydown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || popup) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k') { chord = Date.now(); event.preventDefault(); return; }
+      if (key === 'o') { event.preventDefault(); choosePopup(Date.now() - chord < 1800 ? 'folder' : 'file'); chord = 0; }
+      if (key === 's') { event.preventDefault(); choosePopup('save'); }
+    }
+    window.addEventListener('keydown', keydown, true);
+    return () => window.removeEventListener('keydown', keydown, true);
+  }, [popup]);
+  useEffect(() => {
+    setWarning(null);
+    const document = currentDocument;
+    const id = document?.provider === 'draft' ? document.draft.entry.id : document?.temp?.id;
+    const generation = document?.provider === 'draft' ? document.draft.entry.generation : document?.temp?.generation;
+    if (!document || !id || !generation) return;
+    let controller: AbortController | undefined;
+    function check() {
+      if (window.document.hidden) return;
+      controller?.abort();
+      const request = new AbortController(); controller = request;
+      draftRequest({ action: 'fs_stat', id: id! }, request.signal).then(result => {
+        const next = result.entry.generation ?? '';
+        if (!request.signal.aborted && next !== generation && dismissed.current !== id + ':' + next) {
+          setWarning({ id: document!.id, generation: next, text: 'This saved file was modified elsewhere. Your editing buffer is unchanged.' });
+        }
+      }).catch(error => {
+        if (!request.signal.aborted && error instanceof Error && error.message === 'draft_missing') setWarning({ id: document!.id, generation: 'missing', text: 'The saved file was removed elsewhere. Your editing buffer is unchanged.' });
+      });
+    }
+    const interval = window.setInterval(check, 8000);
+    window.addEventListener('focus', check); window.addEventListener(draftFilesEvent, check);
+    window.document.addEventListener('visibilitychange', check);
+    check();
+    return () => { controller?.abort(); window.clearInterval(interval); window.removeEventListener('focus', check); window.removeEventListener(draftFilesEvent, check); window.document.removeEventListener('visibilitychange', check); };
+  }, [currentDocument?.id, currentDocument?.provider === 'draft' ? currentDocument.draft.entry.generation : currentDocument?.temp?.generation]);
 
-  return (
-    <div className="module-stack ide-workbench">
-      <ModuleTopbar title="Code Editor">
-        {independent && <Link to="/code-editor">Drafts</Link>}
-        <Link className="ide-repository" to="/repositories" title="Switch repository"><Code2 size={17} aria-hidden="true" />{repository}</Link>
-        {submission?<FileWorkspacePicker/>:<BranchPicker/>}
-        <span className="ide-spacer" />
-        <button type="button" aria-label="Source Control panel" title="Toggle secondary Source Control panel" aria-expanded={showChanges && !focus && changesSide === 'right'}
-          onClick={() => { setFocus(false); setChangesSide('right'); setShowChanges(focus || changesSide !== 'right' || !showChanges); }}><PanelRight size={18} aria-hidden="true" /></button>
-        <button type="button" aria-pressed={focus} onClick={() => setFocus(value => !value)} title="Editor focus">
-          {focus ? <Minimize2 size={17} aria-hidden="true" /> : <Maximize size={17} aria-hidden="true" />}<span>{focus ? 'Exit focus' : 'Focus'}</span>
+  async function saveDocument(item: EditorDocument, selection: StorageLocation) {
+    setError(''); setNotice('');
+    const doc = item.document;
+    if (selection.provider !== 'draft') throw new Error('editor_temp_public_repository');
+    const expected = doc.provider === 'repository' ? tempPath(doc) : doc.location.path;
+    if (expected.join('/') !== selection.path.join('/')) throw new Error('Select the original save location.');
+    const updated = doc.provider === 'repository' ? await saveRepositoryTemp(doc, item.current) : await saveOpenedDraft(doc, item.current);
+    updateDoc(doc.id, old => ({ ...old, document: updated, current: old.current === item.current ? updated.source : old.current }));
+    setNotice(doc.provider === 'repository' ? 'Editing file saved in .temp. The repository is unchanged.' : 'Draft saved.');
+    setRefresh(value => value + 1); setPopup(null); setWarning(null);
+  }
+  async function inspectExternal() {
+    if (!active) return;
+    const doc = active.document;
+    const id = doc.provider === 'draft' ? doc.draft.entry.id : doc.temp?.id;
+    if (!id) return;
+    try {
+      const latest = await openDraftById(id);
+      setCompare({ kind: 'external', id: doc.id, original: doc.source, proposed: latest.source, label: 'Opened saved version ↔ latest saved version' });
+    } catch (error) { setError(workspaceError(error)); }
+  }
+  async function inspectLegacy() {
+    if (!active || active.document.provider !== 'draft') return;
+    try {
+      const legacy = await draftRequest({ action: 'fs_read', id: active.document.draft.entry.id, version: 'legacy' });
+      setCompare({ kind: 'external', id: active.document.id, original: readDraftText(legacy).source, proposed: active.document.source, label: 'Legacy ↔ Origin' });
+    } catch (error) { setError(workspaceError(error)); }
+  }
+  async function reload() {
+    if (!active || busy) return;
+    if (active.current !== active.document.source && !window.confirm('Discard unsaved edits and reload this file?')) return;
+    setBusy(true); setError('');
+    try {
+      const doc = active.document;
+      const reopened = doc.provider === 'draft' ? await openDraftById(doc.draft.entry.id) :
+        doc.temp ? await openDraftById(doc.temp.id) : await openStorageFile(doc.location);
+      updateDoc(doc.id, old => ({ ...old, document: reopened, current: reopened.source, comparisonBase: reopened.provider === 'repository' ? reopened.version.source : reopened.source }));
+      setCompare(null); setWarning(null);
+    } catch (error) { setError(workspaceError(error)); }
+    finally { setBusy(false); }
+  }
+  const onCommitted = (result: EditorCommitResult, pending: PendingEditorCommit) => {
+    setUnified(old => ({ ...old, documents: old.documents.map(item => {
+      const snapshot = pending.snapshots.find(value => value.id === item.document.id);
+      if (!snapshot) return item;
+      const doc = item.document;
+      if (doc.provider === 'draft') return { ...item, comparisonBase: snapshot.source };
+      return { ...item, comparisonBase: snapshot.source, document: { ...doc, temp: undefined,
+        source: snapshot.source, version: { source: snapshot.source, commit: result.sha, blob: snapshot.blob } } };
+    }) }));
+    setCompare(null); setRefresh(value => value + 1); setHistoryVersion(value => value + 1);
+    setNotice('Repository synchronized.' + (result.retainedTemps?.length ? ' Newer saved editing files remain in .temp.' : ''));
+  };
+  const popupDoc = popup?.kind === 'save' ? session.documents.find(item => item.document.id === popup.id) : undefined;
+  const savePath = popupDoc ? popupDoc.document.provider === 'repository' ? tempPath(popupDoc.document) : popupDoc.document.location.path : null;
+  const searchFiles = Object.values(loaded).flat().filter(file => file.path.join('/').toLowerCase().includes(search.trim().toLowerCase()));
+  const distinctSearch = [...new Map(searchFiles.map(file => [locationKey(file), file])).values()];
+  const currentDiff = compare?.kind === 'working' ? session.documents.find(item => item.document.id === compare.id) : null;
+  const statusPosition = active?.position?.selection;
+  const sidebarStyle = { '--editor-sidebar-width': sidebarWidth + 'px' } as CSSProperties;
+
+  return <EditorThemeContext.Provider value={session.theme}>
+    <div className="workspace module-stack ide-workbench unified-editor" data-theme={session.theme} style={sidebarStyle}>
+      <header className="ide-titlebar">
+        <Code2 size={17} aria-hidden="true"/>
+        <details className="ide-menu" ref={menu}><summary>File</summary><div className="ide-menu-list">
+          <button type="button" onClick={() => choosePopup('file')}>Open File… <kbd>Ctrl+O</kbd></button>
+          <button type="button" onClick={() => choosePopup('folder')}>Open Folder… <kbd>Ctrl+K Ctrl+O</kbd></button>
+          <button type="button" disabled={!active || showSubmission} onClick={() => choosePopup('save')}>Save <kbd>Ctrl+S</kbd></button>
+        </div></details>
+        <span className="ide-spacer"/><h1>Code Editor</h1><span className="ide-spacer"/>
+        <button type="button" aria-label={session.theme === 'dark' ? 'Light theme' : 'Dark theme'} title="Toggle editor theme" onClick={toggleTheme}>
+          {session.theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}
         </button>
-        <button type="button" onClick={refreshWorkspace} disabled={saving} aria-label="Refresh workspace" title="Refresh workspace"><RefreshCw size={17} aria-hidden="true" /></button>
-      </ModuleTopbar>
-      <div className={'editor-panes ide-panes' + (focus ? ' ide-focus' : '') + (changesSide === 'left' ? ' ide-changes-left' : ' ide-changes-right')}>
+        <button type="button" aria-label="Toggle editor sidebar" aria-expanded={session.sidebar && !session.focus}
+          onClick={() => setUnified(old => ({ ...old, sidebar: old.focus ? true : !old.sidebar, focus: false }))}><PanelLeft size={17}/></button>
+        <button type="button" aria-pressed={session.focus} onClick={() => setUnified(old => ({ ...old, focus: !old.focus }))}>
+          {session.focus ? <Minimize2 size={16}/> : <Maximize size={16}/>} {session.focus ? 'Exit focus' : 'Focus'}
+        </button>
+      </header>
+      {recoveryError && <div className="ide-alert" role="alert">Browser recovery storage is full or unavailable. Save editing files before leaving.</div>}
+      {error && <div className="ide-alert"><span role="alert">{error}</span><button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14}/></button></div>}
+      {warning && <div className="ide-alert"><span role="alert">{warning.text}</span><button type="button" onClick={() => void inspectExternal()}>Inspect Changes</button>
+        <button type="button" onClick={() => { dismissed.current = (currentDocument?.provider === 'draft' ? currentDocument.draft.entry.id : currentDocument?.temp?.id) + ':' + warning.generation; setWarning(null); }}>Dismiss</button></div>}
+      <div className={'editor-panes ide-panes' + (session.focus ? ' ide-focus' : '')}>
         <nav className="ide-activity" aria-label="Editor activity">
-          <button type="button" aria-label="File explorer" title="Explorer" aria-pressed={showFiles && !focus && !searchOpen} onClick={() => openActivity('files')}><Files size={23} aria-hidden="true" /></button>
-          <button type="button" aria-label="Search files" title="Search loaded files" aria-pressed={showFiles && !focus && searchOpen} onClick={() => openActivity('search')}><Search size={23} aria-hidden="true" /></button>
-          <button type="button" aria-label="Source Control activity" title="Source Control" aria-pressed={showChanges && !focus && changesSide === 'left' && tab === 'changes'} onClick={() => openActivity('changes')}>
-            <GitBranch size={23} aria-hidden="true" />{draftPaths.length > 0 && <span className="ide-activity-count" aria-hidden="true">{draftPaths.length}</span>}
-          </button>
-          <button type="button" aria-label="History activity" title="Commit history" aria-pressed={showChanges && !focus && changesSide === 'left' && tab === 'history'} onClick={() => openActivity('history')}><History size={23} aria-hidden="true" /></button>
-          <span className="ide-spacer" />
-          <Link to="/settings" title="CMS settings" aria-label="CMS settings"><Settings size={22} aria-hidden="true" /></Link>
+          {activities.map(({ id, name, icon: Icon }) => <button key={id} type="button" title={name} aria-label={name === 'Source Control' ? 'Source Control activity' : name === 'Commit Graph' ? 'Commit Graph activity' : name === 'Explorer' ? 'File explorer' : 'Search files'}
+            aria-pressed={session.sidebar && !session.focus && session.activity === id} onClick={() => switchActivity(id)}>
+            <Icon size={22}/>{id === 'changes' && count > 0 && <span className="ide-activity-count">{count}</span>}
+          </button>)}
+          <span className="ide-spacer"/><Link to="/settings" title="CMS settings" aria-label="CMS settings"><Settings size={21}/></Link>
         </nav>
-        <div className="ide-file-panel" hidden={!showFiles || focus}>
-          <ModulePanel title="Files">
-            <div className="ide-sidebar-tools">
-              <strong>{searchOpen ? 'SEARCH' : repository.split('/').at(-1)?.toUpperCase()}</strong>
-              <button type="button" aria-label="Refresh file tree" title="Refresh file tree" onClick={refreshTree} disabled={!tree && !treeError}><RefreshCw size={15} aria-hidden="true" /></button>
-            </div>
-            {submission&&<div className="ide-submission-entry"><strong>SUBMITTED FILE</strong><button type="button" className="ide-file-row" aria-current={activeSubmission?'true':undefined} onClick={()=>{setShowSubmission(true);setDiff(null);setHistoryDiff(null);}}><FileCode2 size={16}/><span>{submissionName||'Open submitted draft'}</span></button><Link to={'/pending-reviews?submission='+encodeURIComponent(submission.submission)}>Pending Reviews</Link></div>}
-            {treeError && <p role="alert">{treeError}</p>}
-            {!tree && !treeError && <p role="status">Loading file tree…</p>}
-            <div hidden={searchOpen}>
-              {tree && <DirectoryList key={tree.commit} context={{ repositoryId, branch }} path={[]} commit={tree.commit}
-                entries={tree.entries} openFile={openFile} {...presentation} />}
-            </div>
-            {searchOpen && <div className="ide-search">
-              <input type="search" aria-label="Find loaded files" placeholder="Find file by name or path" value={search} onChange={event => setSearch(event.target.value)} autoFocus />
-              <p className="ide-muted">Searches the root and folders already opened in this session.</p>
-              <ul className="source-tree ide-tree">{results.map(path => <li key={path.join('/')}><FileRow path={path} openFile={openFile} detail {...presentation} /></li>)}</ul>
-              {results.length === 0 && <p className="ide-muted">No matching loaded files.</p>}
-            </div>}
-          </ModulePanel>
-        </div>
-        <section className="editor-center" aria-label="Editor workspace">
-          <div className="editor-document" hidden={!!diff || !!historyDiff}>
-            {submission&&<div className="ide-submitted-document" hidden={!activeSubmission}><SubmittedDraftEditor key={submissionKey} {...submission} scope={{repositoryId,branch}} independent={independent} onName={setSubmissionName} onClose={()=>{setShowSubmission(false);const next=new URLSearchParams(params);next.delete('submission');next.delete('file');setParams(next,{replace:true});}} onSaved={path=>{setChangesVersion(v=>v+1);setChangesSide('right');setShowChanges(true);setTab('changes');setFocus(false);setDiff(path);}}/></div>}
-            {!activeSubmission&&!file && <div className="ide-empty"><Code2 size={64} strokeWidth={1} aria-hidden="true" /><h2>Start editing</h2><p>Choose an HTML, CSS, or JavaScript file to view its source.</p><button type="button" onClick={() => { setFocus(false); setShowFiles(true); setSearchOpen(false); if (changesSide === 'left') setShowChanges(false); }}>Open file explorer</button></div>}
-            {!activeSubmission&&file && commit && <SourceEditor key={JSON.stringify([file, commit])}
-              {...{ repositoryId, branch, path: file, commit }} onClose={() => setFile(null)} onSaved={() => setChangesVersion(value => value + 1)} />}
-          </div>
-          {diff && <DraftDiff key={diff} file={diff} {...{ repositoryId, branch }} onBack={() => setDiff(null)} />}
-          {historyDiff && <HistoryDiff key={JSON.stringify(historyDiff)} file={historyDiff}
-            {...{ repositoryId, branch, repository }} onBack={() => setHistoryDiff(null)} />}
-        </section>
-        <div className="ide-changes-panel" hidden={!showChanges || focus}>
-        <ModulePanel title="Source Control">
-          <div className="workspace-actions" role="tablist" aria-label="Source Control view" onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault();
-            const next = event.key === 'Home' ? 'changes' : event.key === 'End' ? 'history'
-              : tab === 'changes' ? 'history' : 'changes';
-            setTab(next);
-            document.getElementById(`${tabGroupId}-${next}`)?.focus();
-          }}>
-            {(['changes', 'history'] as const).map(view =>
-              <button type="button" role="tab" key={view} id={`${tabGroupId}-${view}`} tabIndex={tab === view ? 0 : -1}
-                aria-selected={tab === view} aria-controls={`${tabGroupId}-panel`} onClick={() => setTab(view)}>
-                {view === 'changes' ? 'Changes' : 'History'}
+        <aside className="ide-primary-sidebar" aria-label="Editor primary sidebar" hidden={!session.sidebar || session.focus}>
+          <header className="ide-primary-heading"><span>{activities.find(item => item.id === session.activity)?.name}</span>
+            <span><button type="button" aria-label="Refresh editor workspace" onClick={() => { setRefresh(value => value + 1); setHistoryVersion(value => value + 1); }}><RefreshCw size={14}/></button>
+              <button type="button" aria-label="Collapse editor sidebar" onClick={() => setUnified(old => ({ ...old, sidebar: false }))}><X size={14}/></button></span>
+          </header>
+          <div className="ide-primary-body">
+            <div hidden={session.activity !== 'files'}>
+              <div className="ide-section-heading">OPEN EDITORS</div>
+              {submission && <button type="button" className="ide-open-row" aria-current={showSubmission ? 'true' : undefined} onClick={() => { setShowSubmission(true); setCompare(null); }}><FileCode2 size={15}/>{submissionName || 'Submitted file'}</button>}
+              {session.documents.map(item => <button type="button" className="ide-open-row" key={item.document.id} aria-current={!showSubmission && item.document.id === session.active ? 'true' : undefined} onClick={() => selectDocument(item.document.id)}>
+                <FileCode2 size={15} className="ide-file-icon"/><span>{nameOf(item)}</span>{item.current !== item.document.source && <span className="ide-dirty-mark">●</span>}
               </button>)}
+              {session.root && <><div className="ide-section-heading">{rootName(session.root).toUpperCase()}</div>
+                <ul className="source-tree ide-tree"><li>{session.root.kind === 'folder' ?
+                  <FolderNode key={locationKey(session.root.location)} location={session.root.location} documents={session.documents} active={session.active} open={safeOpen} onLoaded={onLoaded} refresh={refresh} root/> :
+                  <FileNode location={session.root.location} documents={session.documents} active={session.active} open={safeOpen}/>}</li></ul></>}
+              {!session.root && <p className="ide-muted">No folder opened.</p>}
+            </div>
+            <div hidden={session.activity !== 'search'} className="ide-search">
+              <input type="search" aria-label="Find loaded files" placeholder="Find file by name or path" value={search} onChange={event => setSearch(event.target.value)}/>
+              <p className="ide-muted">Searches files in opened and expanded folders.</p>
+              <ul className="source-tree ide-tree">{distinctSearch.map(file => <li key={locationKey(file)}><FileNode location={file} documents={session.documents} active={session.active} open={safeOpen}/></li>)}</ul>
+            </div>
+            <div hidden={session.activity !== 'changes'}>
+              <EditorSourceControl documents={session.documents} root={session.root} theme={session.theme} enabled={session.activity === 'changes'}
+                pending={session.pending} onPending={pending => setUnified(old => ({ ...old, pending }))}
+                onDiff={item => { selectDocument(item.document.id); setCompare({ kind: 'working', id: item.document.id }); }} onCommitted={onCommitted}/>
+            </div>
+            <div hidden={session.activity !== 'graph'}>
+              <RepositoryScopeFields value={session.graphScope} enabled={session.activity === 'graph'} onChange={graphScope => setUnified(old => ({ ...old, graphScope }))}/>
+              {session.activity === 'graph' && session.graphScope && <HistoryPanel key={JSON.stringify(session.graphScope)} {...session.graphScope} explicitScope version={historyVersion}
+                openFile={file => { setShowSubmission(false); setCompare({ kind: 'history', scope: session.graphScope!, file }); }}/>}
+            </div>
           </div>
-          {receipt && <div className="workspace-actions">
-            <p role="status">Committed <a href={receipt.url} target="_blank" rel="noreferrer">{receipt.sha.slice(0, 12)}</a>.
-              {receipt.retained === null && ' Draft status could not be recorded. The saved drafts are still available.'}
-              {receipt.retained !== null && receipt.retained < receipt.fileCount &&
-                ' Some saved revisions changed during the commit and were left pending.'}</p>
-            {receipt.retained === null && receipt.reviewId && <button type="button" disabled={syncingReceipt}
-              onClick={() => void retryDraftStatus()}>
-              {syncingReceipt ? 'Syncing…' : 'Retry draft status sync'}
-            </button>}
-            {receiptError && <p role="alert">{receiptError}</p>}
+        </aside>
+        <button type="button" className="ide-sidebar-resizer" aria-label="Resize editor sidebar" hidden={!session.sidebar || session.focus}
+          onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setSidebarWidth(value => Math.min(420, Math.max(160, value + (event.key === 'ArrowLeft' ? -12 : 12)))); } }}
+          onPointerDown={event => { const target = event.currentTarget; target.setPointerCapture(event.pointerId); }}
+          onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) { const rect = event.currentTarget.parentElement!.getBoundingClientRect(); setSidebarWidth(Math.min(420, Math.max(160, event.clientX - rect.left - 44))); } }}
+          onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}/>
+        <section className="editor-center" aria-label="Editor workspace">
+          <div className="ide-tabs" role="tablist" aria-label="Open documents">
+            {submission && <div className={'ide-tab' + (showSubmission && !compare ? ' active' : '')}>
+              <button role="tab" aria-selected={showSubmission && !compare} onClick={() => { setShowSubmission(true); setCompare(null); }}>{submissionName || 'Submitted file'}</button>
+              <button type="button" aria-label="Close submitted file" onClick={closeSubmission}><X size={13}/></button></div>}
+            {session.documents.map(item => <div className={'ide-tab' + (!compare && !showSubmission && session.active === item.document.id ? ' active' : '')} key={item.document.id}>
+              <button role="tab" aria-selected={!compare && !showSubmission && session.active === item.document.id} onClick={() => selectDocument(item.document.id)} title={item.document.location.path.join('/')}>
+                <FileCode2 size={14} className={'ide-file-icon ide-language-' + language(nameOf(item)).toLowerCase().replace(' ', '-')}/>{nameOf(item)}{item.current !== item.document.source ? ' ●' : ''}
+              </button><button type="button" aria-label={'Close ' + nameOf(item)} onClick={() => closeDocument(item)}><X size={13}/></button>
+            </div>)}
+            {compare && <div className="ide-tab active"><button role="tab" aria-selected="true">Diff viewer</button><button type="button" aria-label="Close comparison" onClick={() => setCompare(null)}><X size={13}/></button></div>}
+          </div>
+          {active && !compare && !showSubmission && <div className="ide-document-path">
+            <span className="ide-path-name">{currentDocument?.provider === 'repository' ? currentDocument.location.scope.repository + ' / ' + currentDocument.location.scope.branch + ' / ' : 'Drafts / '}{currentDocument?.location.path.join('/')}</span>
+            <span className="ide-spacer"/>
+            {currentDocument?.provider === 'repository' && currentDocument.temp && <span className="ide-muted">.temp</span>}
+            <button type="button" onClick={() => updateDoc(active.document.id, old => ({ ...old, readOnly: !old.readOnly }))} title={active.readOnly ? 'Enable editing' : 'Read-only mode'} aria-label={active.readOnly ? 'Enable editing' : 'Read-only mode'}>{active.readOnly ? <Lock size={15}/> : <Pencil size={15}/>}</button>
+            <button type="button" aria-label="Save" title="Save" onClick={() => choosePopup('save')}><Save size={15}/></button>
+            <button type="button" aria-label="Reload file" title="Reload file" disabled={busy} onClick={() => void reload()}><RefreshCw size={15}/></button>
+            <button type="button" aria-label="View changes" title="View changes" onClick={() => setCompare({ kind: 'working', id: active.document.id })}><Diff size={15}/></button>
+            {currentDocument?.provider === 'draft' && currentDocument.draft.entry.legacy && <button type="button" onClick={() => void inspectLegacy()}>Legacy</button>}
           </div>}
-          <div role="tabpanel" id={`${tabGroupId}-panel`} aria-labelledby={`${tabGroupId}-${tab}`}>
-            {tab === 'changes'
-            ? independent ? <EditorDraftStaging />
-              : <ChangedFiles {...{ repositoryId, branch }} version={changesVersion} active={diff} onCommitted={committed} onFiles={onDrafts}
-                onOpen={path => {
-                  setHistoryDiff(null);
-                  setDiff(path);
-                  if (window.matchMedia?.('(max-width: 48rem)').matches) setShowChanges(false);
-                }} refresh={() => { setDiff(null); setChangesVersion(value => value + 1); }} />
-            : <HistoryPanel key={historyVersion} {...{ repositoryId, branch, repository }} version={historyVersion}
-                openFile={selected => {
-                  setDiff(null);
-                  setHistoryDiff(selected);
-                  if (window.matchMedia?.('(max-width: 48rem)').matches) setShowChanges(false);
-                }} />}
+          <div className="ide-document-stack">
+            {submission && <div className="editor-document" hidden={!showSubmission || !!compare}>
+              <SubmittedDraftEditor {...submission} independent onClose={closeSubmission} onName={setSubmissionName}
+                onSaved={() => { setNotice('Task-linked draft saved. Publish it through the existing task review workflow.'); setRefresh(value => value + 1); }}/>
+            </div>}
+            {session.documents.map(item => <div className="editor-document" key={item.document.id} hidden={!!compare || showSubmission || session.active !== item.document.id}>
+              <Suspense fallback={<p role="status">Loading editor…</p>}><MonacoSource path={item.document.location.path.join('/')} source={item.current} readOnly={item.readOnly}
+                initialPosition={item.position} onPositionChange={position => updateDoc(item.document.id, old => ({ ...old, position }))}
+                onChange={current => updateDoc(item.document.id, old => ({ ...old, current }))}/></Suspense>
+            </div>)}
+            {!active && !compare && !showSubmission && <div className="ide-empty"><Code2 size={64} strokeWidth={1}/><h2>Luxraj Code Editor</h2><p>Open a file or folder to start editing.</p>
+              <button type="button" onClick={() => choosePopup('file')}>Open File…</button><button type="button" onClick={() => choosePopup('folder')}>Open Folder…</button></div>}
+            {compare?.kind === 'working' && currentDiff && <div className="editor-document"><div className="editor-file-toolbar">Original ↔ Modified · {nameOf(currentDiff)} <button type="button" onClick={() => setCompare(null)}>Return to editor</button></div>
+              <Suspense fallback={<p>Loading diff…</p>}><MonacoDiff path={nameOf(currentDiff)} original={currentDiff.comparisonBase} proposed={currentDiff.current}/></Suspense></div>}
+            {compare?.kind === 'external' && <div className="editor-document"><div className="editor-file-toolbar">{compare.label} <button type="button" onClick={() => setCompare(null)}>Return to editor</button></div>
+              <Suspense fallback={<p>Loading diff…</p>}><MonacoDiff path={active ? nameOf(active) : 'file.txt'} original={compare.original} proposed={compare.proposed}/></Suspense></div>}
+            {compare?.kind === 'history' && <HistoryDiff key={JSON.stringify(compare.file)} {...compare.scope} explicitScope file={compare.file} onBack={() => setCompare(null)}/>}
+            {compare?.kind === 'legacy' && <DraftDiff repositoryId={compare.scope.repositoryId} branch={compare.scope.branch} file={compare.path} onBack={() => setCompare(null)}/>}
           </div>
-        </ModulePanel>
-        </div>
+        </section>
       </div>
       <footer className="ide-statusbar" aria-label="Editor status">
-        <span><GitBranch size={14} aria-hidden="true" />{branch}</span>
-        <span>{dirty.size ? dirty.size + ' unsaved' : 'Workspace ready'}</span>
-        <span className="ide-spacer" />
-        {activeSubmission&&!diff&&!historyDiff&&<span>Submitted draft · {fileLanguage(submissionName)}</span>}
-        {activeDocument && <><span>Ln {cursor?.endLineNumber ?? 1}, Col {cursor?.endColumn ?? 1}</span><span>UTF-8</span><span>{fileLanguage(file!.join('/'))}</span><span>{editing[fileKey] ? 'Editing enabled' : 'Read-only'}</span></>}
-        {(diff || historyDiff) && <span>{diff ? 'Draft comparison' : 'Historical comparison'}</span>}
+        <span><GitBranch size={13}/>{currentDocument?.provider === 'repository' ? currentDocument.location.scope.branch : currentDocument?.provider === 'draft' ? 'Drafts' : 'Workspace ready'}</span>
+        <span>{count} changes</span>{notice && <span role="status">{notice}</span>}<span className="ide-spacer"/>
+        {active && !compare && <><span>Ln {statusPosition?.endLineNumber ?? 1}, Col {statusPosition?.endColumn ?? 1}</span>
+          <span>{currentDocument?.provider === 'draft' ? readDraftText(currentDocument.draft).encoding.toUpperCase() : 'UTF-8'}</span><span>{language(nameOf(active))}</span><span>{active.readOnly ? 'Read-only' : 'Editing enabled'}</span></>}
+        {compare && <span>Comparison</span>}
       </footer>
+      {popup && popup.kind !== 'save' && <UniversalFilePicker mode={popup.kind} theme={session.theme}
+        initial={session.root ? { ...session.root.location, path: session.root.kind === 'file' ? session.root.location.path.slice(0, -1) : session.root.location.path } : undefined}
+        onCancel={() => setPopup(null)} onPick={async selection => { if (popup.kind === 'file') await openFile(selection); else await openFolder(selection); setPopup(null); }}/>}
+      {popup?.kind === 'save' && popupDoc && savePath && <UniversalFilePicker mode="save" theme={session.theme}
+        draftOnly={popupDoc.document.provider === 'draft'} editingTemp={popupDoc.document.provider === 'repository'}
+        initial={{ provider: 'draft', path: savePath.slice(0, -1) }} name={savePath.at(-1)} fixedPath={savePath}
+        onCancel={() => setPopup(null)} onPick={selection => saveDocument(popupDoc, selection)}/>}
     </div>
-  );
-}
-
-export function CodeEditorPage({ independent = false }: { independent?: boolean } = {}) {
-  const [params]=useSearchParams();
-  const submitted=submissionTarget(params);
-  const { workspace: { selection, repositories }, saving } = useWorkspace();
-  const active = repositories.find(repository => repository.id === selection?.repositoryId);
-  const { buffers, recoveryError } = useEditBuffers();
-  const unsaved = Object.keys(buffers).length;
-  return (
-    <>
-      {(!selection?.branch || saving || !active) && <>
-        <ModuleTopbar title="Code Editor">{independent && <Link to="/code-editor">Drafts</Link>}{submitted?<FileWorkspacePicker/>:<BranchPicker/>}</ModuleTopbar>
-        {!active && <p className="module-body">{submitted?'Choose a repository and branch above to open the submitted draft in Code Editor.':<><Link to="/repositories">Select a repository</Link> to browse its files.</>}</p>}
-      </>}
-      {recoveryError && <p className="workspace-alert" role="alert">
-        Temporary browser recovery storage is unavailable or full. Save your work as a Supabase draft before leaving this tab.
-      </p>}
-      {unsaved > 0 && <p className="workspace-notice">Unsaved files in this session: {unsaved}. Reopen a file to continue editing or save it.</p>}
-      {selection?.branch && active && !saving && (
-        <Explorer key={JSON.stringify([selection.repositoryId, selection.branch])}
-          repository={active.name} independent={independent} selection={{ repositoryId: selection.repositoryId, branch: selection.branch }} />
-      )}
-    </>
-  );
+  </EditorThemeContext.Provider>;
 }
