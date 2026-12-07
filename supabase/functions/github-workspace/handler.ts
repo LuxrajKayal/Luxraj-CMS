@@ -35,6 +35,7 @@ export interface Dependencies {
   createWorkingFile?: ReturnType<typeof createDraftFilesystem>['createFile'];
   commits?: CommitReviews;
   editorPublication?: (body: Record<string, unknown>, userId: string) => Promise<object>;
+  editorTemps?: (body: Record<string, unknown>, userId: string) => Promise<object>;
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
   members?: ReturnType<typeof createMembers>;
@@ -101,6 +102,10 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (typeof action === 'string' && action.startsWith('editor_temp_')) {
+        if (!deps.editorTemps) return json({ error: 'unavailable' }, 503);
+        return json(await deps.editorTemps(body, userId));
+      }
       if (typeof action === 'string' && action.startsWith('editor_publish_')) {
         if (!deps.editorPublication) return json({ error: 'unavailable' }, 503);
         return json(await deps.editorPublication(body, userId));

@@ -13,6 +13,8 @@ import type {
 export type { Directory, Repository, Selection, TreeEntry, Workspace } from '../../../supabase/functions/_shared/workspace-contracts';
 
 type Responses = {
+  editor_temp_open: import('../../../supabase/functions/_shared/editor-temporary').EditorTempDocument;
+  editor_temp_save: import('../../../supabase/functions/_shared/editor-temporary').EditorTempDocument;
   editor_publish_review: import('../../../supabase/functions/_shared/editor-publication').EditorReviewTicket;
   editor_publish_confirm: import('../../../supabase/functions/_shared/editor-publication').EditorCommitResult;
   editor_publish_reconcile: import('../../../supabase/functions/_shared/editor-publication').EditorCommitResult;
@@ -46,7 +48,7 @@ export function formatMb(bytes: number) {
 }
 
 export const pendingChangesEvent = 'luxraj:pending-changes';
-const draftActions = new Set(['select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'people_upload_picture', 'people_remove_picture', 'people_assign_picture', 'save_profile_picture_location', 'delete_drafts',
+const draftActions = new Set(['editor_temp_save', 'editor_publish_confirm', 'editor_publish_reconcile', 'select', 'save_draft', 'file_save', 'profile_picture_stage', 'people_stage_picture', 'people_upload_picture', 'people_remove_picture', 'people_assign_picture', 'save_profile_picture_location', 'delete_drafts',
   'confirm_commit', 'reconcile_commit', 'website_maintenance', 'people_force_complete']);
 
 export async function workspaceRequest<T extends WorkspaceRequest>(body: T, signal?: AbortSignal) {

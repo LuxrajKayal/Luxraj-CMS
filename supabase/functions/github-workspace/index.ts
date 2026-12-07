@@ -8,6 +8,7 @@ import { createFileDrafts } from './file-drafts.ts';
 import { createDraftFilesystem } from './draft-filesystem.ts';
 import { createDraftPublication } from './draft-publication.ts';
 import { createEditorPublication } from './editor-publication.ts';
+import { createEditorTemps } from './editor-temporary.ts';
 import { createInjectorStore } from './injector.ts';
 import { createMaintenanceStore, createWebsiteStore } from './website-controls.ts';
 import { createMembers } from './members.ts';
@@ -136,12 +137,17 @@ function configure() {
       if (error) throw error;
     },
   };
+  const editorTemps = createEditorTemps(filesystem, dependencies.openGit, dependencies.isAdmin);
+  dependencies.editorTemps = editorTemps.handle;
   dependencies.editorPublication = createEditorPublication(serviceKey, {
+    validateTemp: editorTemps.validate,
+    cleanupTemp: editorTemps.cleanup,
     openGit: dependencies.openGit,
     isAdmin: dependencies.isAdmin,
     maximumFiles: getCommitLimit,
     readDraft: id => filesystem.read(id, false),
     async assertOrdinaryDraft(id) {
+      await filesystem.assertNotTemp(id);
       const { data, error } = await client.from('cms_working_links').select('entry_id').eq('entry_id', id).maybeSingle();
       if (error) throw error;
       if (data) throw new WorkspaceError('linked_draft_requires_review', 409);

@@ -19,6 +19,8 @@ type Dependencies = {
   maximumFiles(): Promise<number>;
   readDraft(id: string): Promise<DraftFile>;
   assertOrdinaryDraft(id: string): Promise<void>;
+  validateTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string): Promise<void>;
+  cleanupTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string): Promise<{ retained: boolean; cleanupPending: boolean }>;
 };
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 const fail = (code = 'invalid_request', status = 400): never => { throw new WorkspaceError(code, status); };
@@ -27,7 +29,10 @@ const text = (value: string) => new TextEncoder().encode(value);
 function normalizedSource(value: unknown): EditorSourceReference {
   if (!value || typeof value !== 'object') return fail();
   const source = value as EditorSourceReference;
-  if (source.kind === 'repository' && isCommit(source.originalBlob)) return { kind: 'repository', originalBlob: source.originalBlob };
+  if (source.kind === 'repository' && isCommit(source.originalBlob)) {
+    if (source.temp && (!uuid(source.temp.id) || !uuid(source.temp.generation))) return fail();
+    return { kind: 'repository', originalBlob: source.originalBlob, ...(source.temp ? { temp: { id: source.temp.id, generation: source.temp.generation } } : {}) };
+  }
   if (source.kind === 'draft' && uuid(source.id) && uuid(source.generation)) return { kind: 'draft', id: source.id, generation: source.generation };
   return fail();
 }
@@ -68,8 +73,14 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
     await check();
     return { remote, repository, git, branch, check };
   }
-  async function checkSource(source: EditorSourceReference) {
-    if (source.kind !== 'draft') return;
+  async function checkSource(source: EditorSourceReference, repositoryId: number, branch: string, path: string) {
+    if (source.kind === 'repository') {
+      if (source.temp) {
+        if (!deps.validateTemp) return fail('editor_temp_invalid', 409);
+        await deps.validateTemp(source.temp, repositoryId, branch, path, source.originalBlob);
+      }
+      return;
+    }
     // Submission/profile-linked files must use the existing business-aware commit workflow.
     await deps.assertOrdinaryDraft(source.id);
     const draft = await deps.readDraft(source.id);
@@ -123,7 +134,18 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
       if (!remote || remote.sha256 !== file.digest || remote.size !== file.size) return fail('commit_unverified', 409);
     }
     await check();
-    return { sha, url: 'https://github.com/' + review.repository + '/commit/' + sha, verified: true, fileCount: review.files.length };
+    let cleanupPending = false;
+    const retainedTemps: string[] = [];
+    for (const file of review.files) {
+      if (file.source.kind !== 'repository' || !file.source.temp) continue;
+      try {
+        if (!deps.cleanupTemp) { cleanupPending = true; continue; }
+        const result = await deps.cleanupTemp(file.source.temp, repository.id, review.branch, file.path, file.source.originalBlob);
+        cleanupPending ||= result.cleanupPending;
+        if (result.retained) retainedTemps.push(file.path);
+      } catch { cleanupPending = true; }
+    }
+    return { sha, url: 'https://github.com/' + review.repository + '/commit/' + sha, verified: true, fileCount: review.files.length, cleanupPending, retainedTemps };
   }
   return async (body: Record<string, unknown>, actor: string) => {
     if (body.action === 'editor_publish_review') {
@@ -133,7 +155,7 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
       const head = await git.requireBranch(repository, branch);
       const reviewed: EditorReviewFile[] = [];
       for (const item of files) {
-        await checkSource(item.source);
+        await checkSource(item.source, repository.id, branch, item.path);
         const target = await git.fileTarget(repository, branch, item.path.split('/'), head, true, true);
         if (item.source.kind === 'repository' && target.blob !== item.source.originalBlob) {
           throw new WorkspaceError('commit_file_conflict', 409, { path: item.path });
@@ -165,13 +187,13 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
           JSON.stringify(item.source) !== JSON.stringify(expected.source)) return fail('file_integrity', 409);
       const target = await git.fileTarget(repository, branch, item.path.split('/'), review.head, false, true);
       if (target.blob !== expected.originalBlob) throw new WorkspaceError('commit_file_conflict', 409, { path: item.path });
-      await checkSource(item.source);
+      await checkSource(item.source, repository.id, branch, item.path);
     }
     await check();
     const sha = await writeCommit(input => remote.write!(repository.id, input, async () => {
       await check();
       if (files.length > await deps.maximumFiles()) return fail('commit_limit_exceeded', 409);
-      for (const item of files) await checkSource(item.source);
+      for (const item of files) await checkSource(item.source, repository.id, branch, item.path);
     }), { id: review.id, repository: review.repository, branch, head: review.head, message: review.message,
       files: review.files.map(item => ({ path: item.path, revision: review.id })) },
       files.map(item => ({ path: item.path, contents: item.file.contents })));

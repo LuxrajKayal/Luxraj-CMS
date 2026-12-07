@@ -67,6 +67,8 @@ export async function checkedDraftBytes(input: unknown) {
   return { file, bytes };
 }
 
+import { editorTempMime, editorTempRoot } from '../_shared/editor-temporary.ts';
+
 export function createDraftFilesystem(client: SupabaseClient, serviceKey: string) {
   const entries = client.from('cms_working_entries');
   const objects = client.from('cms_working_objects');
@@ -217,6 +219,65 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
     throw new WorkspaceError('draft_busy', 409);
   }
 
+  async function entryPath(fileId: string) {
+    const path: string[] = [];
+    let current: string | null = fileId;
+    while (current) {
+      if (path.length >= 64) throw new WorkspaceError('draft_changed', 409);
+      const record = await getEntry(current);
+      path.unshift(record.name);
+      current = record.parentId;
+    }
+    return path;
+  }
+  async function assertNotTemp(fileId: string) {
+    if ((await entryPath(fileId))[0]?.toLowerCase() === editorTempRoot) {
+      throw new WorkspaceError('editor_temp_reserved', 409);
+    }
+    const record = await getEntry(fileId);
+    if (record.generation) {
+      const { data, error } = await objects.select('mime').eq('id', record.generation).maybeSingle();
+      if (error) databaseError(error);
+      if (data?.mime === editorTempMime) throw new WorkspaceError('editor_temp_reserved', 409);
+    }
+  }
+  async function assertOrdinaryDestination(directory: unknown, nameValue: unknown) {
+    const entryName = name(nameValue);
+    if (directory === null) {
+      if (entryName.toLowerCase() === editorTempRoot) throw new WorkspaceError('editor_temp_reserved', 409);
+    } else await assertNotTemp(id(directory));
+  }
+  async function assertStageable(ids: string[]) {
+    for (const root of ids) await assertNotTemp(root);
+    // The publication adapter rechecks MIME and the reserved path as well,
+    // so a concurrent move/save cannot make an editing envelope publishable.
+    for (let offset = 0;; offset += 500) {
+      const { data, error } = await client.rpc('cms_working_subtree', { root_ids: ids }).range(offset, offset + 499);
+      if (error) databaseError(error);
+      const generations = [...new Set((data as { origin: string | null }[]).flatMap(row => row.origin ? [row.origin] : []))];
+      for (let start = 0; start < generations.length; start += 100) {
+        const result = await objects.select('id').eq('mime', editorTempMime).in('id', generations.slice(start, start + 100)).limit(1);
+        if (result.error) databaseError(result.error);
+        if (result.data?.length) throw new WorkspaceError('editor_temp_reserved', 409);
+      }
+      if (data.length < 500) break;
+    }
+  }
+  async function deleteExact(fileId: string, generation: string) {
+    // The existing deletion token includes Origin and Legacy generation IDs.
+    // Preview first, recheck the generation, then delete using the exact token.
+    try {
+      const preview = await request({ action: 'fs_delete_preview', ids: [fileId] }) as { token: string };
+      const current = await getEntry(fileId);
+      if (current.generation !== generation) return { retained: true, cleanupPending: false };
+      const result = await request({ action: 'fs_delete', ids: [fileId], token: preview.token }) as { cleanupPending: boolean };
+      return { retained: false, cleanupPending: result.cleanupPending };
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === 'draft_changed') return { retained: true, cleanupPending: false };
+      if (error instanceof WorkspaceError && error.code === 'draft_missing') return { retained: false, cleanupPending: await recover() };
+      throw error;
+    }
+  }
   const request = async (body: Record<string, unknown>) => {
     switch (body.action) {
       case 'fs_list': {
@@ -262,13 +323,19 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         return { detached: data.detached as boolean };
       }
       case 'fs_mkdir':
+        await assertOrdinaryDestination(body.directory, body.name);
         return { entry: await create(body.directory === null ? null : id(body.directory), name(body.name)) };
       case 'fs_create':
+        await assertOrdinaryDestination(body.directory, body.name);
+        if ((body.file as DraftBytes | undefined)?.mime === editorTempMime) throw new WorkspaceError('editor_temp_reserved', 409);
         return await createFile(body.directory, body.name, body.file);
       case 'fs_save':
+        await assertNotTemp(id(body.id));
+        if ((body.file as DraftBytes | undefined)?.mime === editorTempMime) throw new WorkspaceError('editor_temp_reserved', 409);
         return await save(body);
       case 'fs_restore': {
         const fileId = id(body.id);
+        await assertNotTemp(fileId);
         const { error } = await client.rpc('cms_working_restore', { file_id: fileId, expected: id(body.legacy) });
         if (error) databaseError(error);
         return { entry: await getEntry(fileId), cleanupPending: await recover() };
@@ -276,6 +343,8 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
       case 'fs_move': {
         const entryId = id(body.id);
         const directory = body.directory === null ? null : id(body.directory);
+        await assertNotTemp(entryId);
+        await assertOrdinaryDestination(directory, body.name);
         const { error } = await client.rpc('cms_working_move', { entry_id: entryId, directory, entry_name: name(body.name) });
         if (error) databaseError(error);
         return { entry: await getEntry(entryId) };
@@ -298,7 +367,15 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         if (!preview && (typeof body.token !== 'string' || !/^[a-f0-9]{32}$/.test(body.token))) {
           throw new WorkspaceError('invalid_request', 400);
         }
-        const { data, error } = await client.rpc('cms_working_clear', { expected: preview ? null : body.token });
+        // Clearing ordinary drafts must not silently discard saved editor work.
+        // Recompute the selected ordinary roots at confirmation; the existing
+        // subtree token still protects against intervening modifications.
+        const roots = await entries.select('id,name').is('parent_id', null).order('id');
+        if (roots.error) databaseError(roots.error);
+        const temp = roots.data.some(row => row.name.toLowerCase() === editorTempRoot);
+        const { data, error } = temp
+          ? await client.rpc('cms_working_delete', { root_ids: roots.data.filter(row => row.name.toLowerCase() !== editorTempRoot).map(row => row.id), expected: preview ? null : body.token })
+          : await client.rpc('cms_working_clear', { expected: preview ? null : body.token });
         if (error) databaseError(error);
         return preview ? data : { ...data, cleanupPending: await recover() };
       }
@@ -329,8 +406,10 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
       case 'fs_stage':
       case 'fs_unstage': {
         if (body.version !== undefined || body.generation !== undefined) throw new WorkspaceError('invalid_request', 400);
+        const ids = identifiers(body.ids);
+        if (body.action === 'fs_stage') await assertStageable(ids);
         const { data, error } = await client.rpc('cms_working_stage_edit', {
-          root_ids: identifiers(body.ids), stage: body.action === 'fs_stage',
+          root_ids: ids, stage: body.action === 'fs_stage',
         });
         if (error) databaseError(error);
         return { changed: data as number };
@@ -339,5 +418,5 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         throw new WorkspaceError('invalid_request', 400);
     }
   };
-  return Object.assign(request, { read, purge, createFile });
+  return Object.assign(request, { read, purge, createFile, save, entryPath, assertNotTemp, deleteExact, createDirectory: async (directory: string | null, entryName: string) => create(directory, name(entryName)) });
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
 import { maxFileBytes, type Repository, type ReviewFile } from '../_shared/workspace-contracts.ts';
 import { filePath } from '../_shared/file-bytes.ts';
+import { editorTempMime, isEditorTempPath } from '../_shared/editor-temporary.ts';
 import { WorkspaceError, type WorkspaceGit } from './git.ts';
 import type { createDraftFilesystem } from './draft-filesystem.ts';
 import type { DraftLink } from '../_shared/member-contracts.ts';
@@ -33,6 +34,7 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
       if (pictures.error) throw pictures.error;
       const publishingPaths = new Map(pictures.data.map(row => [row.entry_id, row.path as string]));
       const files = rows.map(item => {
+        if (isEditorTempPath(item.path.split('/'))) throw new WorkspaceError('editor_temp_reserved', 409);
         const expected = publishingPaths.get(item.entry_id)?.split('/');
         if (expected && expected.slice(0, -1).join('/') !== directory.join('/')) {
           throw new WorkspaceError('invalid_profile_destination', 409);
@@ -68,6 +70,7 @@ export function createDraftPublication(client: SupabaseClient, filesystem: Retur
           throw new WorkspaceError('commit_file_conflict', 409, { path: file.path });
         }
         const origin = await filesystem.read(item.entry_id, false);
+        if (origin.file.mime === editorTempMime || isEditorTempPath(item.path.split('/'))) throw new WorkspaceError('editor_temp_reserved', 409);
         if (origin.entry.generation !== item.generation) throw new WorkspaceError('draft_changed', 409);
         const association = byEntry.get(item.entry_id);
         let link: DraftLink | undefined;
