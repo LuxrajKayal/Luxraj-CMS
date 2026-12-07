@@ -31,6 +31,8 @@ test('navigates an empty nested directory, imports by drop, restores Legacy and 
       case 'fs_list':
         return Promise.resolve({ entries: entries.filter(entry => entry.parentId === request.directory),
           ancestors: request.directory === 'nested' ? [parent, nested] : request.directory ? [parent] : [] });
+      case 'fs_stage_list':
+        return Promise.resolve({ files: [] });
       case 'fs_mkdir':
         entries.push(nested);
         notify();

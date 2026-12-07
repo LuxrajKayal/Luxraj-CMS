@@ -67,6 +67,7 @@ export async function checkedDraftBytes(input: unknown) {
 export function createDraftFilesystem(client: SupabaseClient, serviceKey: string) {
   const entries = client.from('cms_working_entries');
   const objects = client.from('cms_working_objects');
+  const stages = client.from('cms_working_stage');
   const bucket = client.storage.from('cms-working-files');
   let signingKey: Promise<CryptoKey> | undefined;
   function tokenKey() {
@@ -285,6 +286,29 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         const { data, error } = await objects.select('id').eq('state', 'writing').order('id').limit(100);
         if (error) databaseError(error);
         return { cleanupPending, unfinished: data.map(item => item.id) };
+      }
+      case 'fs_stage_list': {
+        type StageRow = { entry_id: string; revision: string; path: string; entry: { current: { size: number } } };
+        const files = [];
+        const query = stages.select(
+          'entry_id,revision,path,entry:cms_working_entries!inner(current:cms_working_objects!cms_working_entries_origin_fkey(size))',
+        ).order('path').order('entry_id');
+        for (let offset = 0;; offset += 500) {
+          const { data, error } = await query.range(offset, offset + 499).returns<StageRow[]>();
+          if (error) databaseError(error);
+          files.push(...data.map(row => ({ entryId: row.entry_id, path: row.path, revision: row.revision, size: row.entry.current.size })));
+          if (data.length < 500) break;
+        }
+        return { files };
+      }
+      case 'fs_stage':
+      case 'fs_unstage': {
+        if (body.version !== undefined || body.generation !== undefined) throw new WorkspaceError('invalid_request', 400);
+        const { data, error } = await client.rpc('cms_working_stage_edit', {
+          root_ids: identifiers(body.ids), stage: body.action === 'fs_stage',
+        });
+        if (error) databaseError(error);
+        return { changed: data as number };
       }
       default:
         throw new WorkspaceError('invalid_request', 400);

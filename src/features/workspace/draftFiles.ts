@@ -5,7 +5,7 @@ import { decodeBytes, encodeBytes, sha256 } from '../../../supabase/functions/_s
 import { invokeWorkspace, pendingChangesEvent } from './api';
 
 export const draftFilesEvent = 'luxraj:draft-files';
-const mutations = new Set(['fs_create', 'fs_mkdir', 'fs_save', 'fs_move', 'fs_restore', 'fs_delete']);
+const mutations = new Set(['fs_create', 'fs_mkdir', 'fs_save', 'fs_move', 'fs_restore', 'fs_delete', 'fs_stage', 'fs_unstage']);
 
 export async function draftRequest<T extends DraftFilesystemRequest>(body: T, signal?: AbortSignal) {
   const result = await invokeWorkspace<DraftFilesystemCalls[T['action']][1]>(body, signal);

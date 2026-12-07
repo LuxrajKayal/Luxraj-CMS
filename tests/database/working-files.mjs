@@ -29,6 +29,7 @@ try {
   await migration('20261120124323_cms_storage_policy_and_draft_retention.sql');
   await migration('20261207144518_cms_independent_draft_filesystem.sql');
   await migration('20261207144915_cms_working_file_lifecycle.sql');
+  await migration('20261207145757_cms_working_file_staging.sql');
   await db.exec('set role service_role');
   const value = async (sql, params = []) => Object.values((await db.query(sql, params)).rows[0])[0];
   const create = (parent, name, generation = null) => value('select public.cms_working_create($1,$2,$3)', [parent, name, generation]);
@@ -48,6 +49,20 @@ try {
   const file = await create(folder, 'test.txt', generation);
   await assert.rejects(create(file, 'invalid-child'), /draft_missing/);
   assert.equal(await value('select origin from cms_working_entries where id=$1', [file]), generation);
+  const stage = (ids, stage = true) => value('select public.cms_working_stage_edit($1,$2)', [ids, stage]);
+  const staged = () => value('select count(*) from public.cms_working_stage');
+  assert.equal(await staged(), 0);
+  assert.equal(await stage([child]), 0);
+  assert.equal(await stage([folder, file]), 1);
+  assert.equal(await value('select path from public.cms_working_stage'), 'Projects/test.txt');
+  const revision = await value('select revision from public.cms_working_stage');
+  assert.notEqual(revision, generation);
+  assert.equal(await stage([file]), 0);
+  assert.equal(await value('select revision from public.cms_working_stage'), revision);
+  assert.equal(await stage([folder], false), 1);
+  assert.equal(await staged(), 0);
+  assert.equal(await value('select origin from cms_working_entries where id=$1', [file]), generation);
+  await stage([file]);
   await db.exec('update public.cms_storage_policy set file_limit_mb = 1 where singleton');
   await reserve(999990);
   await assert.rejects(reserve(6), /file_limit/);
@@ -68,13 +83,20 @@ try {
   const third = await upload();
   const save = (expected, replacement) => value('select public.cms_working_save($1,$2,$3)', [file, expected, replacement]);
   assert.equal(await save(generation, second), true);
+  assert.equal(await staged(), 0);
   assert.equal(await save(generation, third), false);
   assert.equal(await save(second, null), true);
+  await stage([file]);
+  assert.equal(await save(second, null), true);
+  assert.equal(await staged(), 1);
   assert.equal(await value('select legacy from cms_working_entries where id=$1', [file]), generation);
   assert.equal(await save(second, third), true);
+  assert.equal(await staged(), 0);
   assert.equal(await value('select legacy from cms_working_entries where id=$1', [file]), second);
   assert.equal(await value('select state from cms_working_objects where id=$1', [generation]), 'trash');
+  await stage([file]);
   await db.query('select public.cms_working_restore($1,$2)', [file, second]);
+  assert.equal(await staged(), 0);
   assert.deepEqual((await db.query('select origin,legacy from cms_working_entries where id=$1', [file])).rows, [
     { origin: second, legacy: null },
   ]);
@@ -87,10 +109,17 @@ try {
   await assert.rejects(db.query("select public.cms_working_move($1,$2,'Cycle')", [folder, child]), /invalid_draft_path/);
   const deletion = await value('select public.cms_working_delete($1)', [[folder, file]]);
   assert.deepEqual([deletion.files, deletion.folders], [1, 2]);
+  await stage([file]);
+  await db.query("select public.cms_working_move($1,$2,'Renamed folder')", [folder, null]);
+  assert.equal(await staged(), 0);
+  await stage([file]);
   await db.query("select public.cms_working_move($1,$2,'Moved.txt')", [file, folder]);
+  assert.equal(await staged(), 0);
   await assert.rejects(db.query('select public.cms_working_delete($1,$2)', [[folder, file], deletion.token]), /draft_changed/);
   const confirmed = await value('select public.cms_working_delete($1)', [[folder, file]]);
+  await stage([file]);
   await db.query('select public.cms_working_delete($1,$2)', [[folder, file], confirmed.token]);
+  assert.equal(await staged(), 0);
   await assert.rejects(save(second, null), /draft_missing/);
   const recreated = await create(null, 'Projects');
   assert.notEqual(recreated, folder);

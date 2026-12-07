@@ -15,6 +15,7 @@ export type DraftBytes = { contents: string; size: number; sha256: string; mime:
 export type DraftFile = { entry: DraftEntry; file: DraftBytes; editToken?: string };
 export type DraftDirectory = { entries: DraftEntry[]; ancestors: DraftEntry[] };
 export type DraftDeletePreview = { token: string; files: number; folders: number };
+export type StagedDraft = { entryId: string; revision: string; path: string; size: number };
 
 export type DraftFilesystemCalls = {
   fs_list: [{ directory: string | null }, DraftDirectory];
@@ -30,6 +31,9 @@ export type DraftFilesystemCalls = {
   fs_delete_preview: [{ ids: string[] }, DraftDeletePreview];
   fs_delete: [{ ids: string[]; token: string }, DraftDeletePreview & { cleanupPending: boolean }];
   fs_recover: [{ cancel?: string[] }, { unfinished: string[]; cleanupPending: boolean }];
+  fs_stage_list: [object, { files: StagedDraft[] }];
+  fs_stage: [{ ids: string[] }, { changed: number }];
+  fs_unstage: [{ ids: string[] }, { changed: number }];
 };
 
 export type DraftFilesystemAction = keyof DraftFilesystemCalls;

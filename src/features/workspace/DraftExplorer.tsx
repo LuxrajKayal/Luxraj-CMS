@@ -7,6 +7,7 @@ import { draftText, supportsDraftText } from '../../../supabase/functions/_share
 import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { workspaceError } from './api';
 import { downloadDraft, draftFilesEvent, draftRequest, importDraft } from './draftFiles';
+import { DraftStaging, StageSelection } from './DraftStaging';
 import './draft-explorer.css';
 
 function useDraftDirectory(directory: string | null) {
@@ -229,6 +230,8 @@ export function DraftExplorerPage() {
   const [search, setSearch] = useSearchParams();
   return <div className="module-stack workspace">
     <ModuleTopbar title="Source Control"><Link to="/source-control">Repository changes</Link></ModuleTopbar>
-    <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(folder ? { folder } : {})} />
+    <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(folder ? { folder } : {})}
+      actions={ids => <StageSelection ids={ids} />} />
+    <DraftStaging />
   </div>;
 }
