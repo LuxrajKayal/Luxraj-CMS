@@ -3,7 +3,7 @@ import { Link, Outlet, useOutletContext } from 'react-router';
 import { workspaceError, workspaceRequest, type Workspace } from './api';
 import './workspace.css';
 
-type WorkspaceContext = {
+export type WorkspaceContext = {
   workspace: Workspace;
   saving: boolean;
   select(repositoryId: number, branch?: string): Promise<boolean>;

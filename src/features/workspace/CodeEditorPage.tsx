@@ -128,9 +128,10 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
   }, []);
 
   function acceptDocument(doc: OpenDocument, selection: StorageLocation, seq: number, force = false) {
+    if (seq !== openSequence.current) return;
     const legacyKey = doc.provider === 'repository' ? JSON.stringify([doc.location.scope.repositoryId, doc.location.scope.branch, doc.location.path.join('/')]) : doc.id;
     const legacy = legacyBuffers.current[legacyKey];
-    const validLegacy = !doc.temp && doc.provider === 'repository' ? legacy?.commit === doc.version.commit : doc.provider === 'draft' && legacy?.baseline?.entry.generation === doc.draft.entry.generation;
+    const validLegacy = doc.provider === 'repository' && !doc.temp ? legacy?.commit === doc.version.commit : doc.provider === 'draft' && legacy?.baseline?.entry.generation === doc.draft.entry.generation;
     const item: EditorDocument = { document: doc, current: validLegacy && legacy ? legacy.source : doc.source,
       comparisonBase: doc.provider === 'repository' ? doc.version.source : doc.source, readOnly: !legacyEditing.current[legacyKey],
       position: legacyPositions.current[legacyKey] };
@@ -149,14 +150,16 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
     setError('');
     const found = latest.current.documents.find(item => sameLocation(displayLocation(item.document), selection) || sameLocation(item.document.location, selection));
     if (found) {
-      setUnified(old => ({ ...old, active: found.document.id, root: withinRoot(old.root, selection) ? old.root : { location: selection, kind: 'file' } }));
+      setUnified(old => ({ ...old, active: found.document.id, activity: 'files', sidebar: true, root: withinRoot(old.root, selection) ? old.root : { location: selection, kind: 'file' } }));
       setCompare(null); setShowSubmission(false); return;
     }
     const doc = await openStorageFile(selection);
     acceptDocument(doc, selection, seq);
   }
   async function openFolder(selection: StorageLocation) {
+    const seq = ++openSequence.current;
     await listStorage(selection);
+    if (seq !== openSequence.current) return;
     setLoaded({});
     setUnified(old => ({ ...old, root: { location: selection, kind: 'folder' }, activity: 'files', sidebar: true,
       ...(selection.provider === 'repository' ? { graphScope: selection.scope } : {}) }));
@@ -226,7 +229,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
       else await openFolder({ provider: 'repository', scope, path: [] });
     }
     void run().catch(error => { if (!cancelled) setError(workspaceError(error)); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; ++openSequence.current; };
   }, [location.key, params.toString(), context?.workspace.selection?.repositoryId, context?.workspace.selection?.branch]);
   useEffect(() => {
     let chord = 0;
@@ -314,6 +317,8 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
       if (!snapshot) return item;
       const doc = item.document;
       if (doc.provider === 'draft') return { ...item, comparisonBase: snapshot.source };
+      const reviewed = pending.ticket.review.files.find(file => file.path === snapshot.path);
+      if (doc.temp && (reviewed?.source.kind !== 'repository' || reviewed.source.temp?.generation !== doc.temp.generation || result.retainedTemps?.includes(snapshot.path))) return item;
       return { ...item, comparisonBase: snapshot.source, document: { ...doc, temp: undefined,
         source: snapshot.source, version: { source: snapshot.source, commit: result.sha, blob: snapshot.blob } } };
     }) }));

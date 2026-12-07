@@ -84,7 +84,7 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
     async cleanup(reference: EditorTempReference, repositoryId: number, branch: string, path: string, blob: string) {
       try { await validate(reference, repositoryId, branch, path, blob); }
       catch (error) {
-        if (error instanceof WorkspaceError && error.code === 'draft_missing') return { retained: false, cleanupPending: false };
+        if (error instanceof WorkspaceError && error.code === 'draft_missing') return filesystem.deleteExact(reference.id, reference.generation);
         if (error instanceof WorkspaceError && error.code === 'draft_changed') return { retained: true, cleanupPending: false };
         throw error;
       }

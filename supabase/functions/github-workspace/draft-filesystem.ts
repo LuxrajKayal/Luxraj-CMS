@@ -370,12 +370,14 @@ export function createDraftFilesystem(client: SupabaseClient, serviceKey: string
         // Clearing ordinary drafts must not silently discard saved editor work.
         // Recompute the selected ordinary roots at confirmation; the existing
         // subtree token still protects against intervening modifications.
-        const roots = await entries.select('id,name').is('parent_id', null).order('id');
-        if (roots.error) databaseError(roots.error);
-        const temp = roots.data.some(row => row.name.toLowerCase() === editorTempRoot);
-        const { data, error } = temp
-          ? await client.rpc('cms_working_delete', { root_ids: roots.data.filter(row => row.name.toLowerCase() !== editorTempRoot).map(row => row.id), expected: preview ? null : body.token })
-          : await client.rpc('cms_working_clear', { expected: preview ? null : body.token });
+        const rootIds: string[] = [];
+        for (let offset = 0;; offset += 500) {
+          const roots = await entries.select('id,name').is('parent_id', null).order('id').range(offset, offset + 499);
+          if (roots.error) databaseError(roots.error);
+          rootIds.push(...roots.data.filter(row => row.name.toLowerCase() !== editorTempRoot).map(row => row.id));
+          if (roots.data.length < 500) break;
+        }
+        const { data, error } = await client.rpc('cms_working_delete', { root_ids: rootIds, expected: preview ? null : body.token });
         if (error) databaseError(error);
         return preview ? data : { ...data, cleanupPending: await recover() };
       }

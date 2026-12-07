@@ -61,7 +61,7 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
     }
   }
   async function scope(actor: string, repositoryId: unknown, branch: unknown) {
-    if (typeof repositoryId !== 'number' || !Number.isSafeInteger(repositoryId) || repositoryId <= 0 || !isBranch(branch)) return fail();
+    if (typeof repositoryId !== 'number' || !Number.isSafeInteger(repositoryId) || repositoryId <= 0 || typeof branch !== 'string' || !isBranch(branch)) return fail();
     const remote = await deps.openGit();
     const repository = (await remote.repositories()).find(repo => repo.id === repositoryId);
     if (!repository) return fail('repository_out_of_scope', 403);
