@@ -28,6 +28,7 @@ try {
   await migration('20261120095603_cms_change_set_files.sql');
   await migration('20261120124323_cms_storage_policy_and_draft_retention.sql');
   await migration('20261207144518_cms_independent_draft_filesystem.sql');
+  await migration('20261207144915_cms_working_file_lifecycle.sql');
   await db.exec('set role service_role');
   const value = async (sql, params = []) => Object.values((await db.query(sql, params)).rows[0])[0];
   const create = (parent, name, generation = null) => value('select public.cms_working_create($1,$2,$3)', [parent, name, generation]);
@@ -54,7 +55,46 @@ try {
   assert.equal(await value("select count(*) from storage.objects where bucket_id = 'cms-working-files'"), 0);
   await assert.rejects(create(null, 'Unauthorized'), /permission denied/);
   await assert.rejects(value('select count(*) from cms_working_entries'), /permission denied/);
-  console.log('Verified independent filesystem migration, hierarchy, names, private access, byte metadata and quota.');
+  await db.exec('reset role; set role service_role');
+  await db.exec('update public.cms_storage_policy set file_limit_mb = 2 where singleton');
+  async function upload() {
+    const key = await reserve(5);
+    await db.exec('reset role');
+    await db.query("insert into storage.objects values ('cms-working-files',$1,'{\"size\":5}')", [key]);
+    await db.exec('set role service_role');
+    return key;
+  }
+  const second = await upload();
+  const third = await upload();
+  const save = (expected, replacement) => value('select public.cms_working_save($1,$2,$3)', [file, expected, replacement]);
+  assert.equal(await save(generation, second), true);
+  assert.equal(await save(generation, third), false);
+  assert.equal(await save(second, null), true);
+  assert.equal(await value('select legacy from cms_working_entries where id=$1', [file]), generation);
+  assert.equal(await save(second, third), true);
+  assert.equal(await value('select legacy from cms_working_entries where id=$1', [file]), second);
+  assert.equal(await value('select state from cms_working_objects where id=$1', [generation]), 'trash');
+  await db.query('select public.cms_working_restore($1,$2)', [file, second]);
+  assert.deepEqual((await db.query('select origin,legacy from cms_working_entries where id=$1', [file])).rows, [
+    { origin: second, legacy: null },
+  ]);
+  const cancelled = await reserve(2);
+  await db.query("update cms_working_objects set state='trash' where id=$1", [cancelled]);
+  await db.exec('reset role');
+  await assert.rejects(db.query("insert into storage.objects values ('cms-working-files',$1,'{\"size\":2}')", [cancelled]),
+    /working_upload_cancelled/);
+  await db.exec('set role service_role');
+  await assert.rejects(db.query("select public.cms_working_move($1,$2,'Cycle')", [folder, child]), /invalid_draft_path/);
+  const deletion = await value('select public.cms_working_delete($1)', [[folder, file]]);
+  assert.deepEqual([deletion.files, deletion.folders], [1, 2]);
+  await db.query("select public.cms_working_move($1,$2,'Moved.txt')", [file, folder]);
+  await assert.rejects(db.query('select public.cms_working_delete($1,$2)', [[folder, file], deletion.token]), /draft_changed/);
+  const confirmed = await value('select public.cms_working_delete($1)', [[folder, file]]);
+  await db.query('select public.cms_working_delete($1,$2)', [[folder, file], confirmed.token]);
+  await assert.rejects(save(second, null), /draft_missing/);
+  const recreated = await create(null, 'Projects');
+  assert.notEqual(recreated, folder);
+  console.log('Verified filesystem migration, hierarchy, private access, quota, save races, rotation, restore, upload fencing and recursive delete.');
 } finally {
   await db.close();
 }

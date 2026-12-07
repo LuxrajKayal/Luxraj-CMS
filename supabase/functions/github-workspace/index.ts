@@ -20,7 +20,8 @@ function env(name: string) {
 
 function configure() {
   const origin = new URL(env('CMS_PUBLIC_URL')).origin;
-  const client = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
+  const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
+  const client = createClient(env('SUPABASE_URL'), serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 
@@ -50,7 +51,7 @@ function configure() {
     origin,
     changes: createChangeSets(client),
     fileDrafts: createFileDrafts(client),
-    filesystem: createDraftFilesystem(client),
+    filesystem: createDraftFilesystem(client, serviceKey),
     commits: createCommitReviews(client, getCommitLimit, members.validateSubmission),
     members,
     nativeApps: createNativeApps(client),

@@ -1,7 +1,9 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.2';
 import { decodeBytes, encodeBytes, filePath, sha256 } from '../_shared/file-bytes.ts';
 import { maxDraftFileBytes, type DraftBytes, type DraftEntry } from '../_shared/draft-filesystem.ts';
+import { supportsDraftText } from '../_shared/draft-text.ts';
 import { WorkspaceError } from './git.ts';
+import { mergeDraftText } from './draft-merge.ts';
 
 type ObjectRow = { id: string; size: number; digest: string; mime: string };
 type EntryRow = {
@@ -13,6 +15,10 @@ const uuidPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 function id(value: unknown): string {
   if (typeof value !== 'string' || !uuidPattern.test(value)) throw new WorkspaceError('invalid_request', 400);
   return value.toLowerCase();
+}
+function identifiers(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 1000) throw new WorkspaceError('invalid_request', 400);
+  return [...new Set(value.map(id))];
 }
 function name(value: unknown): string {
   if (typeof value !== 'string' || !filePath([value]) || value.normalize() !== value || value.trim() !== value ||
@@ -32,6 +38,7 @@ function databaseError(error: { code?: string; message: string; details?: string
   if (error.code === '23505') throw new WorkspaceError('file_path_collision', 409);
   if (error.code === '23514') throw new WorkspaceError('invalid_draft_path', 400);
   if (error.message === 'draft_missing') throw new WorkspaceError('draft_missing', 404);
+  if (error.message === 'draft_changed') throw new WorkspaceError('draft_changed', 409);
   if (error.message === 'invalid_draft_path') throw new WorkspaceError(error.message, 400);
   if (error.message === 'database_limit' || error.message === 'file_limit') {
     const details: object = error.details ? JSON.parse(error.details) : {};
@@ -57,10 +64,21 @@ export async function checkedDraftBytes(input: unknown) {
   return { file, bytes };
 }
 
-export function createDraftFilesystem(client: SupabaseClient) {
+export function createDraftFilesystem(client: SupabaseClient, serviceKey: string) {
   const entries = client.from('cms_working_entries');
   const objects = client.from('cms_working_objects');
   const bucket = client.storage.from('cms-working-files');
+  let signingKey: Promise<CryptoKey> | undefined;
+  function tokenKey() {
+    return signingKey ??= crypto.subtle.importKey('raw', new TextEncoder().encode(serviceKey),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  }
+  const tokenMessage = (fileId: string, digest: string) => new TextEncoder().encode('luxraj-draft-edit:' + fileId + ':' + digest);
+  async function document(record: DraftEntry, file: DraftBytes, legacy: boolean) {
+    if (legacy) return { entry: record, file };
+    const signature = await crypto.subtle.sign('HMAC', await tokenKey(), tokenMessage(record.id, file.sha256));
+    return { entry: record, file, editToken: encodeBytes(new Uint8Array(signature)) };
+  }
 
   async function getEntry(fileId: string) {
     const { data, error } = await entries.select(entryColumns).eq('id', fileId).maybeSingle<EntryRow>();
@@ -76,21 +94,45 @@ export function createDraftFilesystem(client: SupabaseClient) {
     return bytes;
   }
   async function read(fileId: string, legacy: boolean) {
-    const record = await getEntry(fileId);
-    const generation = legacy ? record.legacy : record.generation;
-    if (!generation) throw new WorkspaceError('draft_missing', 404);
-    const { data, error } = await objects.select('id,size,digest,mime').eq('id', generation).maybeSingle<ObjectRow>();
-    if (error) databaseError(error);
-    if (!data) throw new WorkspaceError('draft_missing', 404);
-    const bytes = await download(data);
-    return { entry: record, file: { contents: encodeBytes(bytes), size: data.size, sha256: data.digest, mime: data.mime } };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const record = await getEntry(fileId);
+      const generation = legacy ? record.legacy : record.generation;
+      if (!generation) throw new WorkspaceError('draft_missing', 404);
+      const { data, error } = await objects.select('id,size,digest,mime').eq('id', generation).maybeSingle<ObjectRow>();
+      if (error) databaseError(error);
+      try {
+        if (!data) throw new WorkspaceError('file_integrity', 503);
+        const bytes = await download(data);
+        return await document(record, { contents: encodeBytes(bytes), size: data.size, sha256: data.digest, mime: data.mime }, legacy);
+      } catch (error) {
+        const latest = await getEntry(fileId);
+        if ((legacy ? latest.legacy : latest.generation) === generation) throw error;
+      }
+    }
+    throw new WorkspaceError('draft_busy', 409);
+  }
+  async function purge(generations: string[]) {
+    if (!generations.length) return false;
+    const removed = await bucket.remove(generations);
+    if (removed.error) return true;
+    const deleted = await objects.delete().eq('state', 'trash').in('id', generations);
+    return !!deleted.error;
+  }
+  async function recover() {
+    try {
+      while (true) {
+        const { data, error } = await objects.select('id').eq('state', 'trash').order('id').limit(100);
+        if (error) return true;
+        if (!data.length) return false;
+        if (await purge(data.map(item => item.id as string))) return true;
+      }
+    } catch { return true; }
   }
   async function discard(generation: string) {
     const { data, error } = await objects.update({ state: 'trash' }).eq('id', generation).eq('state', 'writing')
       .select('id').maybeSingle();
     if (error || !data) return;
-    const removed = await bucket.remove([generation]);
-    if (!removed.error) await objects.delete().eq('state', 'trash').eq('id', generation);
+    await purge([generation]);
   }
   async function upload(file: DraftBytes, bytes: Uint8Array<ArrayBuffer>) {
     const { data, error } = await client.rpc('cms_working_reserve', {
@@ -116,6 +158,47 @@ export function createDraftFilesystem(client: SupabaseClient) {
     return await getEntry(data as string);
   }
 
+  async function save(body: Record<string, unknown>) {
+    const fileId = id(body.id);
+    const submitted = await checkedDraftBytes(body.file);
+    const baseline = body.replace === true ? null : await checkedDraftBytes(body.baseline);
+    const expected = baseline ? null : id(body.expected);
+    if (baseline) {
+      const signature = body.editToken;
+      if (typeof signature !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(signature) ||
+        !await crypto.subtle.verify('HMAC', await tokenKey(), decodeBytes(signature), tokenMessage(fileId, baseline.file.sha256))) {
+        throw new WorkspaceError('draft_baseline_invalid', 409);
+      }
+    }
+    await recover();
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const current = await read(fileId, false);
+      if (expected && expected !== current.entry.generation) throw new WorkspaceError('draft_changed', 409);
+      let { file, bytes } = submitted;
+      if (baseline?.file.sha256 === file.sha256) return current;
+      if (baseline && baseline.file.sha256 !== current.file.sha256 && supportsDraftText(current.entry.name, current.file.mime)) {
+        bytes = mergeDraftText(baseline.bytes, decodeBytes(current.file.contents), bytes);
+        if (bytes.length > maxDraftFileBytes) throw new WorkspaceError('invalid_file_upload', 422);
+        file = { ...file, contents: encodeBytes(bytes), size: bytes.length, sha256: await sha256(bytes) };
+      }
+      const generation = file.sha256 === current.file.sha256 ? null : await upload(file, bytes);
+      try {
+        const { data, error } = await client.rpc('cms_working_save', {
+          file_id: fileId, expected: current.entry.generation, generation,
+        });
+        if (error) databaseError(error);
+        if (data) {
+          if (!generation) return current;
+          await recover();
+          return await read(fileId, false);
+        }
+      } finally {
+        if (generation) await discard(generation).catch(() => undefined);
+      }
+    }
+    throw new WorkspaceError('draft_busy', 409);
+  }
+
   return async (body: Record<string, unknown>) => {
     switch (body.action) {
       case 'fs_list': {
@@ -123,6 +206,9 @@ export function createDraftFilesystem(client: SupabaseClient) {
         const ancestors: DraftEntry[] = [];
         let current = directory;
         while (current) {
+          if (ancestors.length >= 64 || ancestors.some(folder => folder.id === current)) {
+            throw new WorkspaceError('draft_changed', 409);
+          }
           const folder = await getEntry(current);
           if (folder.kind !== 'folder') throw new WorkspaceError('draft_missing', 404);
           ancestors.unshift(folder);
@@ -145,19 +231,60 @@ export function createDraftFilesystem(client: SupabaseClient) {
           throw new WorkspaceError('invalid_request', 400);
         }
         return await read(id(body.id), body.version === 'legacy');
+      case 'fs_stat':
+        return { entry: await getEntry(id(body.id)) };
       case 'fs_mkdir':
         return { entry: await create(body.directory === null ? null : id(body.directory), name(body.name)) };
       case 'fs_create': {
         const directory = body.directory === null ? null : id(body.directory);
         const entryName = name(body.name);
         const { file, bytes } = await checkedDraftBytes(body.file);
+        await recover();
         const generation = await upload(file, bytes);
         try {
-          return { entry: await create(directory, entryName, generation), file };
+          const created = await create(directory, entryName, generation);
+          return created.generation === generation ? await document(created, file, false) : await read(created.id, false);
         } catch (error) {
           await discard(generation).catch(() => undefined);
           throw error;
         }
+      }
+      case 'fs_save':
+        return await save(body);
+      case 'fs_restore': {
+        const fileId = id(body.id);
+        const { error } = await client.rpc('cms_working_restore', { file_id: fileId, expected: id(body.legacy) });
+        if (error) databaseError(error);
+        return { entry: await getEntry(fileId), cleanupPending: await recover() };
+      }
+      case 'fs_move': {
+        const entryId = id(body.id);
+        const directory = body.directory === null ? null : id(body.directory);
+        const { error } = await client.rpc('cms_working_move', { entry_id: entryId, directory, entry_name: name(body.name) });
+        if (error) databaseError(error);
+        return { entry: await getEntry(entryId) };
+      }
+      case 'fs_delete_preview':
+      case 'fs_delete': {
+        const preview = body.action === 'fs_delete_preview';
+        if (!preview && (typeof body.token !== 'string' || !/^[a-f0-9]{32}$/.test(body.token))) {
+          throw new WorkspaceError('invalid_request', 400);
+        }
+        const { data, error } = await client.rpc('cms_working_delete', {
+          root_ids: identifiers(body.ids), expected: preview ? null : body.token,
+        });
+        if (error) databaseError(error);
+        return preview ? data : { ...data, cleanupPending: await recover() };
+      }
+      case 'fs_recover': {
+        if (body.cancel !== undefined) {
+          const { error } = await objects.update({ state: 'trash' }).eq('state', 'writing').in('id', identifiers(body.cancel));
+          if (error) databaseError(error);
+        }
+        const cleanupPending = await recover();
+        const { data, error } = await objects.select('id').eq('state', 'writing').order('id').limit(100);
+        if (error) databaseError(error);
+        return { cleanupPending, unfinished: data.map(item => item.id) };
       }
       default:
         throw new WorkspaceError('invalid_request', 400);
