@@ -46,6 +46,42 @@ async function packed(envelope: Envelope): Promise<DraftBytes> {
   const bytes = new TextEncoder().encode(JSON.stringify(envelope));
   return { contents: encodeBytes(bytes), size: bytes.length, sha256: await sha256(bytes), mime: editorTempMime };
 }
+// Prune only the committed editing file's generated ancestors. The existing
+// database preview token covers the complete subtree, so a concurrent child
+// creation between preview and deletion invalidates the deletion.
+export async function pruneEmptyTempParents(filesystem: (body: Record<string, unknown>) => Promise<unknown>, path: string[]) {
+  if (path[0] !== editorTempRoot || !filePath(path)) throw new WorkspaceError('editor_temp_invalid', 409);
+  const folders: string[] = [];
+  let parent: string | null = null;
+  for (const name of path) {
+    try {
+      const listing = await filesystem({ action: 'fs_list', directory: parent }) as DraftDirectory;
+      const folder = listing.entries.find(item => item.kind === 'folder' && item.name === name);
+      if (!folder) break;
+      folders.push(folder.id);
+      parent = folder.id;
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === 'draft_missing') break;
+      throw error;
+    }
+  }
+  let cleanupPending = false;
+  // Index zero is the reserved .temp root and must always survive.
+  for (const folder of folders.slice(1).reverse()) {
+    try {
+      const preview = await filesystem({ action: 'fs_delete_preview', ids: [folder] }) as { token: string; files: number; folders: number };
+      if (preview.files !== 0 || preview.folders !== 1) break;
+      const result = await filesystem({ action: 'fs_delete', ids: [folder], token: preview.token }) as { cleanupPending: boolean };
+      cleanupPending ||= result.cleanupPending;
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === 'draft_missing') continue;
+      if (error instanceof WorkspaceError && error.code === 'draft_changed') break;
+      throw error;
+    }
+  }
+  return cleanupPending;
+}
+
 export function createEditorTemps(filesystem: ReturnType<typeof createDraftFilesystem>, openGit: () => Promise<Connection>, isAdmin: (actor: string) => Promise<boolean>) {
   async function original(origin: RepositoryOrigin, actor: string) {
     const remote = await openGit();
@@ -137,7 +173,7 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
   }
   return {
     validate,
-    async cleanup(reference: EditorTempReference, repositoryId: number, branch: string, path: string, blob: string, actor: string) {
+    async cleanup(reference: EditorTempReference, repositoryId: number, branch: string, path: string, blob: string, actor: string, repositoryName?: string) {
       if (reference.storage === 'repository') {
         try {
           const saved = await repoRead(reference.id);
@@ -152,13 +188,27 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
           return { retained: false, cleanupPending: true };
         }
       }
-      try { await validate(reference, repositoryId, branch, path, blob); }
-      catch (error) {
-        if (error instanceof WorkspaceError && error.code === 'draft_missing') return filesystem.deleteExact(reference.id, reference.generation);
+      // Keep the original folder path for a cleanup retry even if the file
+      // has already been deleted. The publication engine supplies the verified
+      // repository name; prefer the actual saved path when it still exists.
+      let parents = repositoryName
+        ? [editorTempRoot, ...repositoryName.split('/'), encodeURIComponent(branch), ...path.split('/').slice(0, -1)]
+        : undefined;
+      try {
+        await validate(reference, repositoryId, branch, path, blob);
+        parents = (await filesystem.entryPath(reference.id)).slice(0, -1);
+      } catch (error) {
         if (error instanceof WorkspaceError && error.code === 'draft_changed') return { retained: true, cleanupPending: false };
-        throw error;
+        if (!(error instanceof WorkspaceError && error.code === 'draft_missing')) throw error;
       }
-      return filesystem.deleteExact(reference.id, reference.generation);
+      const removed = await filesystem.deleteExact(reference.id, reference.generation);
+      if (removed.retained || !parents) return removed;
+      try {
+        const pending = await pruneEmptyTempParents(filesystem, parents);
+        return { retained: false, cleanupPending: removed.cleanupPending || pending };
+      } catch {
+        return { retained: false, cleanupPending: true };
+      }
     },
     async handle(body: Record<string, unknown>, actor: string) {
       if (body.action === 'editor_temp_open' && body.storage === 'repository' && typeof body.id === 'string') return repoOpen(body.id, actor);
@@ -198,8 +248,21 @@ export function createEditorTemps(filesystem: ReturnType<typeof createDraftFiles
         const branch = encodeURIComponent(origin.branch);
         const folders = [editorTempRoot, ...origin.repository.split('/'), branch, ...origin.path.slice(0, -1)];
         if (!filePath([...folders, origin.path.at(-1)!])) return fail('invalid_draft_path');
-        const parent = await directory(folders);
-        saved = await filesystem.createFile(parent, origin.path.at(-1), file);
+        // A simultaneous verified commit may prune an empty directory while
+        // this new editing file is being saved. Rebuild the generated path
+        // and retry only a missing parent, never a conflicting existing file.
+        let created: DraftFile | undefined;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const parent = await directory(folders);
+            created = await filesystem.createFile(parent, origin.path.at(-1), file);
+            break;
+          } catch (error) {
+            if (!(error instanceof WorkspaceError && error.code === 'draft_missing') || attempt === 2) throw error;
+          }
+        }
+        if (!created) return fail('draft_missing', 404);
+        saved = created;
       }
       return opened(saved, actor);
     },

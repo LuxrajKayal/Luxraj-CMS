@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createEditorTemps } from './editor-temporary.ts';
+import { createEditorTemps, pruneEmptyTempParents } from './editor-temporary.ts';
 import { editorTempBranch, editorTempRepository, editorTempRepositoryId } from '../_shared/editor-temporary.ts';
 import { decodeBytes, encodeBytes, gitBlobSha, sha256 } from '../_shared/file-bytes.ts';
 import type { createDraftFilesystem } from './draft-filesystem.ts';
@@ -60,4 +60,77 @@ Deno.test('CMS repository .temp saves, reopens and deletes only the reviewed gen
   assert.deepEqual(await service.cleanup(newer, sourceRepo.id, 'main', 'site/page.html', originalBlob, 'owner'), { retained: false, cleanupPending: false });
   assert.equal(writes, 3); assert.equal(saved, null);
   await assert.rejects(service.handle({ action: 'editor_temp_open', storage: 'repository', id: path }, 'owner'), /draft_missing/);
+});
+
+import { WorkspaceError } from './git.ts';
+
+function pruneFixture() {
+  type Entry = { id: string; name: string; kind: 'file' | 'folder'; parentId: string | null };
+  const nodes: Entry[] = [
+    { id: 'root', name: '.temp', kind: 'folder', parentId: null },
+    { id: 'owner', name: 'owner', kind: 'folder', parentId: 'root' },
+    { id: 'repo', name: 'site', kind: 'folder', parentId: 'owner' },
+    { id: 'branch', name: 'main', kind: 'folder', parentId: 'repo' },
+    { id: 'nested', name: 'nested', kind: 'folder', parentId: 'branch' },
+    { id: 'ordinary', name: 'Ordinary draft folder', kind: 'folder', parentId: null },
+  ];
+  const path = ['.temp', 'owner', 'site', 'main', 'nested'];
+  const deleted: string[] = [];
+  let beforeDelete: (() => void) | undefined;
+  function subtree(id: string): Entry[] {
+    const root = nodes.find(node => node.id === id);
+    if (!root) throw new WorkspaceError('draft_missing', 404);
+    return [root, ...nodes.filter(node => node.parentId === id).flatMap(node => subtree(node.id))];
+  }
+  async function filesystem(body: Record<string, unknown>) {
+    if (body.action === 'fs_list') return { entries: nodes.filter(node => node.parentId === body.directory) };
+    const id = (body.ids as string[])[0];
+    if (body.action === 'fs_delete') beforeDelete?.();
+    const selected = subtree(id);
+    const token = JSON.stringify(selected);
+    if (body.action === 'fs_delete_preview') return { token, files: selected.filter(node => node.kind === 'file').length, folders: selected.filter(node => node.kind === 'folder').length };
+    if (body.action === 'fs_delete') {
+      if (token !== body.token) throw new WorkspaceError('draft_changed', 409);
+      assert.equal(selected.length, 1, 'must never delete a subtree with children');
+      deleted.push(id);
+      nodes.splice(nodes.findIndex(node => node.id === id), 1);
+      return { cleanupPending: false };
+    }
+    throw new Error('Unexpected action ' + body.action);
+  }
+  return { nodes, path, deleted, filesystem, race(fn: () => void) { beforeDelete = fn; } };
+}
+
+Deno.test('Supabase .temp cleanup prunes empty ancestors but preserves root and ordinary empty folders', async () => {
+  const f = pruneFixture();
+  assert.equal(await pruneEmptyTempParents(f.filesystem, f.path), false);
+  assert.deepEqual(f.deleted, ['nested', 'branch', 'repo', 'owner']);
+  assert.deepEqual(f.nodes.map(node => node.id), ['root', 'ordinary']);
+  await pruneEmptyTempParents(f.filesystem, f.path);
+  assert.deepEqual(f.nodes.map(node => node.id), ['root', 'ordinary']);
+  await assert.rejects(pruneEmptyTempParents(f.filesystem, ['Ordinary draft folder']), /editor_temp_invalid/);
+});
+
+Deno.test('Supabase .temp cleanup stops at a folder containing another unfinished file', async () => {
+  const f = pruneFixture();
+  f.nodes.push({ id: 'other', name: 'other.html', kind: 'file', parentId: 'branch' });
+  await pruneEmptyTempParents(f.filesystem, f.path);
+  assert.deepEqual(f.deleted, ['nested']);
+  assert.ok(f.nodes.some(node => node.id === 'other'));
+  assert.ok(f.nodes.some(node => node.id === 'branch'));
+});
+
+Deno.test('Supabase .temp cleanup cannot delete a file created after the empty folder preview', async () => {
+  const f = pruneFixture();
+  f.race(() => f.nodes.push({ id: 'new', name: 'new.html', kind: 'file', parentId: 'nested' }));
+  await pruneEmptyTempParents(f.filesystem, f.path);
+  assert.deepEqual(f.deleted, []);
+  assert.ok(f.nodes.some(node => node.id === 'new'));
+});
+
+Deno.test('Supabase .temp cleanup retries surviving empty ancestors after the leaf is already gone', async () => {
+  const f = pruneFixture();
+  f.nodes.splice(f.nodes.findIndex(node => node.id === 'nested'), 1);
+  await pruneEmptyTempParents(f.filesystem, f.path);
+  assert.deepEqual(f.deleted, ['branch', 'repo', 'owner']);
 });

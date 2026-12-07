@@ -20,7 +20,7 @@ type Dependencies = {
   readDraft(id: string): Promise<DraftFile>;
   assertOrdinaryDraft(id: string): Promise<void>;
   validateTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string): Promise<void>;
-  cleanupTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string, actor: string): Promise<{ retained: boolean; cleanupPending: boolean }>;
+  cleanupTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string, actor: string, repositoryName?: string): Promise<{ retained: boolean; cleanupPending: boolean }>;
 };
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 const fail = (code = 'invalid_request', status = 400): never => { throw new WorkspaceError(code, status); };
@@ -140,7 +140,7 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
       if (file.source.kind !== 'repository' || !file.source.temp) continue;
       try {
         if (!deps.cleanupTemp) { cleanupPending = true; continue; }
-        const result = await deps.cleanupTemp(file.source.temp, repository.id, review.branch, file.path, file.source.originalBlob, actor);
+        const result = await deps.cleanupTemp(file.source.temp, repository.id, review.branch, file.path, file.source.originalBlob, actor, repository.name);
         cleanupPending ||= result.cleanupPending;
         if (result.retained) retainedTemps.push(file.path);
       } catch { cleanupPending = true; }
