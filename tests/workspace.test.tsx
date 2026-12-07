@@ -354,7 +354,7 @@ test('direct repository commit reviews exact unsaved content and preserves the e
   fireEvent.change(editor, { target: { value: '<h1>Still unsaved</h1>' } });
   fireEvent.click(screen.getByRole('button', { name: 'Source Control activity' }));
   fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'Update site' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Commit', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
   const dialog = await screen.findByRole('dialog', { name: 'Confirm GitHub commit' });
   expect(within(dialog).getByText('owner/alpha')).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -363,7 +363,7 @@ test('direct repository commit reviews exact unsaved content and preserves the e
   expect(review.files[0].path).toBe('index.html');
   expect(atob(review.files[0].file.contents)).toBe('<h1>Still unsaved</h1>');
   expect(review.files[0].source).toEqual({ kind: 'repository', originalBlob: current.blob });
-  fireEvent.click(screen.getByRole('button', { name: 'Commit', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm commit' }));
   await screen.findByRole('link', { name: sha.slice(0, 12) });
   await screen.findByText('No modified files.');

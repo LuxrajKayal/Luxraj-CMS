@@ -1,5 +1,5 @@
 import { editorTempMime, editorTempRoot, type EditorTempDocument, type RepositoryOrigin } from '../../../supabase/functions/_shared/editor-temporary';
-import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
+import type { DraftFile, DraftDirectory, DraftEntry } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { FileVersion, Repository, Directory } from '../../../supabase/functions/_shared/workspace-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { supportsDraftText } from '../../../supabase/functions/_shared/draft-text';
@@ -27,7 +27,7 @@ export async function resolveDraftDirectory(path: string[], signal?: AbortSignal
   if (!filePath(path)) throw new Error('invalid_draft_path');
   let directory: string | null = null;
   for (const name of path) {
-    const listing = await draftRequest({ action: 'fs_list', directory }, signal);
+    const listing: DraftDirectory = await draftRequest({ action: 'fs_list', directory }, signal);
     const entry = listing.entries.find(item => item.name === name && item.kind === 'folder');
     if (!entry) throw new Error('draft_missing');
     directory = entry.id;
