@@ -1,3 +1,4 @@
+import { tempStorageLocation } from '../file-manager/editorStorage';
 import type { OpenDocument, RepositoryScope, StorageLocation } from '../file-manager/editorStorage';
 import type { EditorReviewTicket } from '../../../supabase/functions/_shared/editor-publication';
 import type { EditorTheme } from './EditorTheme';
@@ -19,7 +20,7 @@ export function emptyEditorSession(): UnifiedEditorSession {
 export const hasUnsavedEditorContent = (session: UnifiedEditorSession) => session.documents.some(item => item.current !== item.document.source);
 export const hasEditorChange = (item: EditorDocument) => item.current !== item.comparisonBase;
 export function displayLocation(document: OpenDocument): StorageLocation {
-  return document.provider === 'repository' && document.temp ? { provider: 'draft', path: document.temp.path } : document.location;
+  return document.provider === 'repository' && document.temp ? tempStorageLocation(document.temp) : document.location;
 }
 export function sameStorage(a: StorageLocation, b: StorageLocation) {
   return a.provider === 'draft' ? b.provider === 'draft' : b.provider === 'repository' &&

@@ -1,4 +1,4 @@
-import { editorTempMime, editorTempRoot, type EditorTempDocument, type RepositoryOrigin } from '../../../supabase/functions/_shared/editor-temporary';
+import { editorTempMime, editorTempRoot, editorTempRepository, editorTempRepositoryId, editorTempBranch, type EditorTempDocument, type RepositoryOrigin } from '../../../supabase/functions/_shared/editor-temporary';
 import type { DraftFile, DraftDirectory, DraftEntry } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { FileVersion, Repository, Directory } from '../../../supabase/functions/_shared/workspace-contracts';
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
@@ -60,6 +60,9 @@ export async function openStorageFile(location: StorageLocation, signal?: AbortS
   const parent = location.path.slice(0, -1);
   if (location.provider === 'repository') {
     const { repositoryId, branch } = location.scope;
+    if (repositoryId === editorTempRepositoryId && branch === editorTempBranch && location.path[0] === editorTempRoot) {
+      return fromTemp(await workspaceRequest({ action: 'editor_temp_open', storage: 'repository', id: location.path.join('/') }, signal));
+    }
     const listing = await listStorage({ ...location, path: parent }, signal);
     const version = await workspaceRequest({ action: 'editor_read', repositoryId, branch, path: location.path, commit: listing.commit }, signal);
     return { provider: 'repository', id: repositoryDocumentKey(location.scope, location.path), location, source: version.source, version };
@@ -91,9 +94,16 @@ export function tempPath(document: RepositoryDocument) {
   return document.temp?.path ?? [editorTempRoot, ...document.location.scope.repository.split('/'),
     encodeURIComponent(document.location.scope.branch), ...document.location.path];
 }
-export async function saveRepositoryTemp(document: RepositoryDocument, source: string) {
+export function tempStorageLocation(temp: EditorTempDocument): StorageLocation {
+  return temp.storage === 'repository' ? { provider: 'repository', scope: { repositoryId: editorTempRepositoryId, repository: editorTempRepository, branch: editorTempBranch }, path: temp.path } : { provider: 'draft', path: temp.path };
+}
+export async function reopenTemp(temp: EditorTempDocument, signal?: AbortSignal) {
+  return fromTemp(await workspaceRequest({ action: 'editor_temp_open', id: temp.id, ...(temp.storage ? { storage: temp.storage } : {}) }, signal));
+}
+export async function saveRepositoryTemp(document: RepositoryDocument, source: string, provider: 'draft' | 'repository' = 'draft') {
   const temp = await workspaceRequest({ action: 'editor_temp_save', origin: repositoryOrigin(document), source,
-    ...(document.temp ? { existing: { id: document.temp.id, generation: document.temp.generation } } : {}) });
+    ...(provider === 'repository' ? { storage: 'repository' as const } : {}),
+    ...(document.temp && (document.temp.storage ?? 'draft') === provider ? { existing: { id: document.temp.id, generation: document.temp.generation, ...(document.temp.storage ? { storage: document.temp.storage } : {}) } } : {}) });
   window.dispatchEvent(new Event('luxraj:draft-files'));
   return fromTemp(temp);
 }

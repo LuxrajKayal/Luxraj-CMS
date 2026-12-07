@@ -131,8 +131,8 @@ export interface StorageUsage {
 }
 
 export type WorkspaceRequest =
-  | { action: 'editor_temp_open'; id: string }
-  | { action: 'editor_temp_save'; origin: import('./editor-temporary.ts').RepositoryOrigin; source: string; existing?: import('./editor-temporary.ts').EditorTempReference }
+  | { action: 'editor_temp_open'; id: string; storage?: 'repository' }
+  | { action: 'editor_temp_save'; origin: import('./editor-temporary.ts').RepositoryOrigin; source: string; storage?: 'repository'; existing?: import('./editor-temporary.ts').EditorTempReference }
   | { action: 'editor_publish_review'; repositoryId: number; branch: string; message: string; files: import('./editor-publication.ts').EditorChange[] }
   | { action: 'editor_publish_confirm'; ticket: string; files: import('./editor-publication.ts').EditorChange[] }
   | { action: 'editor_publish_reconcile'; ticket: string; sha: string }

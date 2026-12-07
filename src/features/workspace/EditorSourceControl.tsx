@@ -81,7 +81,7 @@ async function prepareFiles(items: EditorDocument[], root: WorkspaceRoot | null,
     const file = await packDraft(bytes, doc.provider === 'draft' ? doc.draft.file.mime : 'text/plain');
     if (doc.provider === 'draft' && !doc.draft.entry.generation) throw new Error('draft_changed');
     files.push({ path, file, source: doc.provider === 'repository' ? { kind: 'repository', originalBlob: doc.version.blob,
-      ...(doc.temp ? { temp: { id: doc.temp.id, generation: doc.temp.generation } } : {}) }
+      ...(doc.temp ? { temp: { id: doc.temp.id, generation: doc.temp.generation, ...(doc.temp.storage ? { storage: doc.temp.storage } : {}) } } : {}) }
       : { kind: 'draft', id: doc.draft.entry.id, generation: doc.draft.entry.generation! } });
     snapshots.push({ id: doc.id, path, source: item.current, blob: await gitBlobSha(bytes) });
   }

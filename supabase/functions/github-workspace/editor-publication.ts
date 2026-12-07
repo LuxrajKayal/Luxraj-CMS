@@ -20,7 +20,7 @@ type Dependencies = {
   readDraft(id: string): Promise<DraftFile>;
   assertOrdinaryDraft(id: string): Promise<void>;
   validateTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string): Promise<void>;
-  cleanupTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string): Promise<{ retained: boolean; cleanupPending: boolean }>;
+  cleanupTemp?(reference: import('../_shared/editor-temporary.ts').EditorTempReference, repositoryId: number, branch: string, path: string, blob: string, actor: string): Promise<{ retained: boolean; cleanupPending: boolean }>;
 };
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 const fail = (code = 'invalid_request', status = 400): never => { throw new WorkspaceError(code, status); };
@@ -30,8 +30,8 @@ function normalizedSource(value: unknown): EditorSourceReference {
   if (!value || typeof value !== 'object') return fail();
   const source = value as EditorSourceReference;
   if (source.kind === 'repository' && isCommit(source.originalBlob)) {
-    if (source.temp && (!uuid(source.temp.id) || !uuid(source.temp.generation))) return fail();
-    return { kind: 'repository', originalBlob: source.originalBlob, ...(source.temp ? { temp: { id: source.temp.id, generation: source.temp.generation } } : {}) };
+    if (source.temp && (source.temp.storage === 'repository' ? (!isCommit(source.temp.generation) || typeof source.temp.id !== 'string' || !source.temp.id.startsWith('.temp/') || !filePath(source.temp.id.split('/'))) : (!uuid(source.temp.id) || !uuid(source.temp.generation)))) return fail();
+    return { kind: 'repository', originalBlob: source.originalBlob, ...(source.temp ? { temp: { id: source.temp.id, generation: source.temp.generation, ...(source.temp.storage === 'repository' ? { storage: 'repository' as const } : {}) } } : {}) };
   }
   if (source.kind === 'draft' && uuid(source.id) && uuid(source.generation)) return { kind: 'draft', id: source.id, generation: source.generation };
   return fail();
@@ -140,7 +140,7 @@ export function createEditorPublication(secret: string, deps: Dependencies) {
       if (file.source.kind !== 'repository' || !file.source.temp) continue;
       try {
         if (!deps.cleanupTemp) { cleanupPending = true; continue; }
-        const result = await deps.cleanupTemp(file.source.temp, repository.id, review.branch, file.path, file.source.originalBlob);
+        const result = await deps.cleanupTemp(file.source.temp, repository.id, review.branch, file.path, file.source.originalBlob, actor);
         cleanupPending ||= result.cleanupPending;
         if (result.retained) retainedTemps.push(file.path);
       } catch { cleanupPending = true; }

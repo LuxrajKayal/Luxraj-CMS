@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSPrope
 import { Link, useLocation, useSearchParams, useOutletContext } from 'react-router';
 import { ChevronDown, ChevronRight, Code2, FileCode2, Files, Folder, FolderOpen, GitBranch, GitGraph, Maximize, Minimize2, Moon, PanelLeft, Pencil, RefreshCw, Save, Search, Settings, Sun, X, Lock, Diff } from 'lucide-react';
 import { UniversalFilePicker } from '../file-manager/UniversalFilePicker';
-import { listStorage, openDraftById, openStorageFile, saveOpenedDraft, saveRepositoryTemp, tempPath, type OpenDocument, type StorageLocation } from '../file-manager/editorStorage';
+import { listStorage, openDraftById, openStorageFile, saveOpenedDraft, saveRepositoryTemp, tempPath, reopenTemp, tempStorageLocation, type OpenDocument, type StorageLocation } from '../file-manager/editorStorage';
 import { draftFilesEvent, draftRequest, readDraftText } from './draftFiles';
 import { workspaceError, workspaceRequest, type TreeEntry } from './api';
 import { useEditBuffers } from './EditBuffers';
@@ -254,8 +254,8 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
       if (window.document.hidden) return;
       controller?.abort();
       const request = new AbortController(); controller = request;
-      draftRequest({ action: 'fs_stat', id: id! }, request.signal).then(result => {
-        const next = result.entry.generation ?? '';
+      const stat = document?.provider === 'repository' && document.temp?.storage === 'repository' ? reopenTemp(document.temp, request.signal).then(doc => doc.temp?.generation ?? '') : draftRequest({ action: 'fs_stat', id: id! }, request.signal).then(result => result.entry.generation ?? '');
+      stat.then(next => {
         if (!request.signal.aborted && next !== generation && dismissed.current !== id + ':' + next) {
           setWarning({ id: document!.id, generation: next, text: 'This saved file was modified elsewhere. Your editing buffer is unchanged.' });
         }
@@ -273,10 +273,10 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
   async function saveDocument(item: EditorDocument, selection: StorageLocation) {
     setError(''); setNotice('');
     const doc = item.document;
-    if (selection.provider !== 'draft') throw new Error('editor_temp_public_repository');
+    if (doc.provider === 'draft' && selection.provider !== 'draft') throw new Error('Select the original draft location.');
     const expected = doc.provider === 'repository' ? tempPath(doc) : doc.location.path;
     if (expected.join('/') !== selection.path.join('/')) throw new Error('Select the original save location.');
-    const updated = doc.provider === 'repository' ? await saveRepositoryTemp(doc, item.current) : await saveOpenedDraft(doc, item.current);
+    const updated = doc.provider === 'repository' ? await saveRepositoryTemp(doc, item.current, selection.provider) : await saveOpenedDraft(doc, item.current);
     updateDoc(doc.id, old => ({ ...old, document: updated, current: old.current === item.current ? updated.source : old.current }));
     setNotice(doc.provider === 'repository' ? 'Editing file saved in .temp. The repository is unchanged.' : 'Draft saved.');
     setRefresh(value => value + 1); setPopup(null); setWarning(null);
@@ -287,7 +287,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
     const id = doc.provider === 'draft' ? doc.draft.entry.id : doc.temp?.id;
     if (!id) return;
     try {
-      const latest = await openDraftById(id);
+      const latest = doc.provider === 'repository' && doc.temp ? await reopenTemp(doc.temp) : await openDraftById(id);
       setCompare({ kind: 'external', id: doc.id, original: doc.source, proposed: latest.source, label: 'Opened saved version ↔ latest saved version' });
     } catch (error) { setError(workspaceError(error)); }
   }
@@ -305,7 +305,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
     try {
       const doc = active.document;
       const reopened = doc.provider === 'draft' ? await openDraftById(doc.draft.entry.id) :
-        doc.temp ? await openDraftById(doc.temp.id) : await openStorageFile(doc.location);
+        doc.temp ? await reopenTemp(doc.temp) : await openStorageFile(doc.location);
       updateDoc(doc.id, old => ({ ...old, document: reopened, current: reopened.source, comparisonBase: reopened.provider === 'repository' ? reopened.version.source : reopened.source }));
       setCompare(null); setWarning(null);
     } catch (error) { setError(workspaceError(error)); }
@@ -459,7 +459,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
         onCancel={() => setPopup(null)} onPick={async selection => { if (popup.kind === 'file') await openFile(selection); else await openFolder(selection); setPopup(null); }}/>}
       {popup?.kind === 'save' && popupDoc && savePath && <UniversalFilePicker mode="save" theme={session.theme}
         draftOnly={popupDoc.document.provider === 'draft'} editingTemp={popupDoc.document.provider === 'repository'}
-        initial={{ provider: 'draft', path: savePath.slice(0, -1) }} name={savePath.at(-1)} fixedPath={savePath}
+        initial={popupDoc.document.provider === 'repository' && popupDoc.document.temp ? { ...tempStorageLocation(popupDoc.document.temp), path: savePath.slice(0,-1) } : { provider: 'draft', path: savePath.slice(0, -1) }} name={savePath.at(-1)} fixedPath={savePath}
         onCancel={() => setPopup(null)} onPick={selection => saveDocument(popupDoc, selection)}/>}
     </div>
   </EditorThemeContext.Provider>;
