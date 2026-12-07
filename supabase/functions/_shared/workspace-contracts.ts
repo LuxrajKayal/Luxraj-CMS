@@ -131,6 +131,9 @@ export interface StorageUsage {
 }
 
 export type WorkspaceRequest =
+  | { action: 'editor_publish_review'; repositoryId: number; branch: string; message: string; files: import('./editor-publication.ts').EditorChange[] }
+  | { action: 'editor_publish_confirm'; ticket: string; files: import('./editor-publication.ts').EditorChange[] }
+  | { action: 'editor_publish_reconcile'; ticket: string; sha: string }
   | { action: 'editor_read'; repositoryId: number; branch: string; path: string[]; commit: string }
   | { action: 'editor_history'; repositoryId: number; branch: string; page: number; head?: string }
   | { action: 'editor_commit_detail'; repositoryId: number; branch: string; sha: string }

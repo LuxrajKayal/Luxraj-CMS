@@ -7,6 +7,7 @@ import { createCommitReviews } from './commits.ts';
 import { createFileDrafts } from './file-drafts.ts';
 import { createDraftFilesystem } from './draft-filesystem.ts';
 import { createDraftPublication } from './draft-publication.ts';
+import { createEditorPublication } from './editor-publication.ts';
 import { createInjectorStore } from './injector.ts';
 import { createMaintenanceStore, createWebsiteStore } from './website-controls.ts';
 import { createMembers } from './members.ts';
@@ -49,7 +50,7 @@ function configure() {
 
   const members = createMembers(client);
   const filesystem = createDraftFilesystem(client, serviceKey);
-  return createWorkspaceHandler({
+  const dependencies: Parameters<typeof createWorkspaceHandler>[0] = {
     origin,
     changes: createChangeSets(client),
     fileDrafts: createFileDrafts(client),
@@ -134,7 +135,19 @@ function configure() {
       });
       if (error) throw error;
     },
+  };
+  dependencies.editorPublication = createEditorPublication(serviceKey, {
+    openGit: dependencies.openGit,
+    isAdmin: dependencies.isAdmin,
+    maximumFiles: getCommitLimit,
+    readDraft: id => filesystem.read(id, false),
+    async assertOrdinaryDraft(id) {
+      const { data, error } = await client.from('cms_working_links').select('entry_id').eq('entry_id', id).maybeSingle();
+      if (error) throw error;
+      if (data) throw new WorkspaceError('linked_draft_requires_review', 409);
+    },
   });
+  return createWorkspaceHandler(dependencies);
 }
 
 let handler: ReturnType<typeof configure> | undefined;

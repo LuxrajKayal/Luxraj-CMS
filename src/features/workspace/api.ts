@@ -13,6 +13,9 @@ import type {
 export type { Directory, Repository, Selection, TreeEntry, Workspace } from '../../../supabase/functions/_shared/workspace-contracts';
 
 type Responses = {
+  editor_publish_review: import('../../../supabase/functions/_shared/editor-publication').EditorReviewTicket;
+  editor_publish_confirm: import('../../../supabase/functions/_shared/editor-publication').EditorCommitResult;
+  editor_publish_reconcile: import('../../../supabase/functions/_shared/editor-publication').EditorCommitResult;
   editor_read: import('../../../supabase/functions/_shared/workspace-contracts').FileVersion;
   editor_history: HistoryPage; editor_commit_detail: CommitDetail; editor_commit_diff: CommittedDiff;
   load: Workspace; select: Workspace; tree: Directory; file: SourceFile;

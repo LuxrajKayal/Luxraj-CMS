@@ -34,6 +34,7 @@ export interface Dependencies {
   draftPublication?: DraftPublication;
   createWorkingFile?: ReturnType<typeof createDraftFilesystem>['createFile'];
   commits?: CommitReviews;
+  editorPublication?: (body: Record<string, unknown>, userId: string) => Promise<object>;
   injector?: ReturnType<typeof createInjectorStore>;
   website?: ReturnType<typeof createWebsiteStore>;
   members?: ReturnType<typeof createMembers>;
@@ -100,6 +101,10 @@ export function createWorkspaceHandler(deps: Dependencies) {
         return result ? json(result) : json({ error: 'invalid_request' }, 400);
       }
       if (!await deps.isAdmin(userId)) return json({ error: 'forbidden' }, 403);
+      if (typeof action === 'string' && action.startsWith('editor_publish_')) {
+        if (!deps.editorPublication) return json({ error: 'unavailable' }, 503);
+        return json(await deps.editorPublication(body, userId));
+      }
       if (action === 'fs_profile_asset') {
         if (!deps.createWorkingFile || typeof body.name !== 'string' || !/\.webp$/i.test(body.name) ||
           !body.file || typeof body.file !== 'object') return json({ error: 'invalid_profile_image' }, 422);
