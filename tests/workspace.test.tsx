@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { webcrypto } from 'node:crypto';
 import { InjectionLines } from '../src/features/code-injector/InjectionLines';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -404,8 +405,8 @@ test('shows remote merge history, follows its page cursor, and opens a committed
   expect(screen.queryByRole('button', { name: /Earlier external commit/ })).toBeNull();
 });
 
-beforeEach(() => { request.mockReset(); window.sessionStorage.clear(); });
-afterEach(cleanup);
+beforeEach(() => { request.mockReset(); window.sessionStorage.clear(); window.localStorage.clear(); vi.stubGlobal('crypto',webcrypto); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function open(path: string) {
   return render(

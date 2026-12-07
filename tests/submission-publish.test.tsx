@@ -9,6 +9,7 @@ import {EditBuffers} from '../src/features/workspace/EditBuffers';
 const requests=vi.hoisted(()=>({member:vi.fn(),workspace:vi.fn()}));
 vi.mock('../src/core/auth/AuthProvider',()=>({useAuth:()=>({session:{user:{id:'owner-submission-test'}}})}));
 vi.mock('../src/features/workspace/api',()=>({memberRequest:requests.member,workspaceRequest:requests.workspace,workspaceError:(error:Error)=>error.message}));
+vi.mock('../src/features/workspace/draftFiles', async importOriginal => ({...await importOriginal<typeof import('../src/features/workspace/draftFiles')>(),draftRequest:requests.workspace}));
 vi.mock('../src/features/workspace/WorkspaceLayout',()=>({useWorkspace:()=>({workspace:{selection:{repositoryId:7,branch:'test'},repositories:[{id:7,name:'owner/site'}],branches:['test']},saving:false,select:vi.fn(),refresh:vi.fn()}),BranchPicker:()=>null}));
 vi.mock('../src/features/workspace/MonacoViews',()=>({MonacoSource:({source,readOnly,onChange}:{source:string;readOnly:boolean;onChange(value:string):void})=><textarea aria-label="Monaco source" value={source} readOnly={readOnly} onChange={e=>onChange(e.target.value)}/>,MonacoDiff:()=>null}));
 beforeEach(()=>{vi.stubGlobal('crypto',webcrypto);sessionStorage.clear();});
@@ -20,6 +21,13 @@ async function fixture(name:string,bytes:Uint8Array<ArrayBuffer>,mime:string){
  requests.member.mockResolvedValue({file,taskId});
  let saved:object|undefined;
  requests.workspace.mockImplementation(async(req:{action:string;path?:string[];sha256?:string;contents?:string;size?:number;mime?:string})=>{
+   if(req.action==='load')return {selection:{repositoryId:7,branch:'test'},repositories:[{id:7,name:'owner/site'}],branches:['test']};
+   if(req.action==='fs_publish_repositories')return {repositories:[{id:7,name:'owner/site',defaultBranch:'test'}]};
+   if(req.action==='fs_publish_branches')return {branches:['test']};
+   if(req.action==='fs_publish_tree')return {commit:head,entries:[{name:'index.html',kind:'file'}]};
+   if(req.action==='editor_read')return {source:'<h1>Existing</h1>',blob:'b'.repeat(40),commit:head};
+   if(req.action==='fs_list')return {entries:[],ancestors:[]};
+   if(req.action==='fs_submission_copy')return {entry:{id:'saved-file'}};
    if(req.action==='tree'||req.action==='file_manager_tree')return {commit:head,entries:[{name:'index.html',kind:'file'}]};
    if(req.action==='open_draft')return {current:{source:'<h1>Existing</h1>',blob:'b'.repeat(40),commit:head},draft:null};
    if(req.action==='file_inspect')return {commit:head,original:null};
@@ -48,21 +56,21 @@ test('submitted JSON opens in the actual Code Editor with Explorer and native co
  expect(screen.getByText(taskId)).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'Enable editing'}));
  fireEvent.change(text,{target:{value:changed}});
- // Repository browsing remains available without losing the submitted document.
- fireEvent.click(await screen.findByRole('button',{name:'index.html'}));
+ // Open another document through the common file picker, retaining the submission buffer.
+ fireEvent.keyDown(window,{key:'o',ctrlKey:true});
+ const picker=await screen.findByRole('dialog',{name:'Open File'});
+ await waitFor(()=>expect(within(picker).getByRole('button',{name:'Select file index.html'})).toBeTruthy());
+ fireEvent.click(within(picker).getByRole('button',{name:'Select file index.html'}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Open',exact:true}));
  await waitFor(()=>expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Monaco source'}).value).toBe('<h1>Existing</h1>'));
- fireEvent.click(screen.getByRole('button',{name:'article.json'}));
+ fireEvent.click(screen.getByRole('tab',{name:'article.json'}));
  expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Monaco source'}).value).toBe(changed);
  fireEvent.click(screen.getByRole('button',{name:'Save draft'}));
- fireEvent.change(screen.getByLabelText('Destination path'),{target:{value:'articles/article.json'}});
- fireEvent.click(screen.getByRole('button',{name:'Inspect destination'}));
- const save=await screen.findByRole('button',{name:'Save Draft for Commit'});
- expect(requests.workspace.mock.calls.some(([req])=>req.action==='file_save')).toBe(false);
- fireEvent.click(save);
+ fireEvent.click(await screen.findByRole('button',{name:'Use this folder'}));
  const bytes=new TextEncoder().encode(changed);
- await waitFor(async()=>expect(requests.workspace).toHaveBeenCalledWith({action:'file_save',repositoryId:7,branch:'test',path:['articles','article.json'],commit:head,originalBlob:null,size:bytes.length,mime:'application/json',sha256:await sha256(bytes),contents:encodeBytes(bytes),origin:'member_submission',submissionId:'sub-a',submissionFileId:'file-a'}));
- await screen.findByRole('button',{name:/articles\/article.json/});
- expect(requests.workspace.mock.calls.some(([req])=>req.action==='confirm_commit')).toBe(false);
+ await waitFor(async()=>expect(requests.workspace).toHaveBeenCalledWith({action:'fs_submission_copy',directory:null,name:'article.json',submissionId:'sub-a',submissionFileId:'file-a',file:{size:bytes.length,mime:'application/json',sha256:await sha256(bytes),contents:encodeBytes(bytes)}}));
+ await screen.findByText(/Task-linked draft saved. Stage it in Source Control/);
+ expect(requests.workspace.mock.calls.some(([req])=>['confirm_commit','editor_publish_confirm'].includes(req.action))).toBe(false);
 });
 test('submitted binary enters the real File Manager upload queue and stages exact bytes with Task ID',async()=>{
  const bytes=Uint8Array.of(0,128,255,12);
