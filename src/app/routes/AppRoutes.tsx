@@ -11,6 +11,7 @@ import { WorkspaceLayout } from '../../features/workspace/WorkspaceLayout';
 import { RepositoriesPage } from '../../features/workspace/RepositoriesPage';
 import { CodeEditorPage } from '../../features/workspace/CodeEditorPage';
 import { SourceControlPage } from '../../features/workspace/SourceControlPage';
+import { DraftExplorerPage } from '../../features/workspace/DraftExplorer';
 import { SettingsLayout } from '../../features/settings/SettingsLayout';
 import { DraftManagementPage } from '../../features/settings/DraftManagementPage';
 import { StorageManagementPage } from '../../features/settings/StorageManagementPage';
@@ -73,6 +74,7 @@ export function AppRoutes() {
           </Suspense>} />
           <Route path="/chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
           <Route path="/pending-reviews" element={<Suspense fallback={<p role="status">Loading reviews…</p>}><PendingReviews /></Suspense>} />
+          <Route path="/source-control/drafts" element={<DraftExplorerPage />} />
           {githubConnectionEnabled && (
             <Route element={<WorkspaceLayout />}>
               <Route path="/repositories" element={<RepositoriesPage />} />

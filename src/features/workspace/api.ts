@@ -1,6 +1,7 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from '../../core/auth/supabase';
 import type { MemberCalls, MemberRequest } from '../../../supabase/functions/_shared/member-contracts';
+import type { DraftFilesystemRequest } from '../../../supabase/functions/_shared/draft-filesystem';
 import type {
   CodeCatalog, CodeGroup, CodeTemplate, CommitLimit, InjectorHtmlMatches,
   CommitDetail, CommittedDiff, CommitReceipt, CommitReview, Directory, Draft, DraftDeletion, DraftSummary, HistoryPage, HtmlDiscovery,
@@ -51,7 +52,7 @@ export async function memberRequest<T extends MemberRequest>(body: T, signal?: A
   return invokeWorkspace<MemberCalls[T['action']][1]>(body, signal);
 }
 
-export async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberRequest | import('../../../supabase/functions/_shared/native-app-contracts').NativeRequest, signal?: AbortSignal) {
+export async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberRequest | DraftFilesystemRequest | import('../../../supabase/functions/_shared/native-app-contracts').NativeRequest, signal?: AbortSignal) {
   if (!supabase) throw new Error('unavailable');
   const { data, error } = await supabase.functions.invoke<Response>('github-workspace', { body, signal });
   if (error instanceof FunctionsHttpError) {
@@ -79,6 +80,13 @@ export async function invokeWorkspace<Response>(body: WorkspaceRequest | MemberR
 }
 
 const errors = {
+  draft_missing: 'This draft or folder no longer exists.',
+  draft_changed: 'The draft filesystem changed. Refresh and check the current files before retrying.',
+  draft_busy: 'The file changed repeatedly while saving. Your edits are still open. Try saving again.',
+  draft_text_encoding: 'The draft has an unsupported text encoding. Reopen the working file to check its current format.',
+  draft_merge_complex: 'The concurrent changes are too large to merge in one request. Inspect the current Origin before retrying.',
+  draft_baseline_invalid: 'The editing baseline could not be verified. Reopen the draft to retrieve the current Origin.',
+  invalid_draft_path: 'Choose a valid file or folder name and destination.',
   native_pending: 'A publishing operation is awaiting reconciliation. Retry the same operation or reopen Run Apps to check its status.',
   native_conflict: 'The app folder or application record changed. Reopen the app and review the current files before retrying.',
   native_installation: 'The CMS GitHub App must have access to LuxrajKayal/Luxraj-CMS.',
