@@ -8,6 +8,7 @@ import type { CommitReceipt, DraftSummary } from '../../../supabase/functions/_s
 import { workspaceError, workspaceRequest, type Directory, type Selection, type TreeEntry } from './api';
 import { BranchPicker, useWorkspace } from './WorkspaceLayout';
 import { DraftEditor } from './DraftEditor';
+import { EditorDraftStaging, RepositoryWorkingEditor } from './WorkingDraftEditor';
 import {SubmittedDraftEditor,submissionTarget} from '../people/SubmissionPublishPage';
 import {FileWorkspacePicker} from '../file-manager/FileDestination';
 import { useEditBuffers } from './EditBuffers';
@@ -83,7 +84,7 @@ function Folder({ context, path, commit, openFile, ...presentation }: {
   </>;
 }
 
-function Explorer({ selection, repository }: { selection: Selection & { branch: string }; repository: string }) {
+function Explorer({ selection, repository, independent }: { selection: Selection & { branch: string }; repository: string; independent: boolean }) {
   const tabGroupId = useId();
   const { repositoryId, branch } = selection;
   const location = useLocation();
@@ -149,6 +150,7 @@ function Explorer({ selection, repository }: { selection: Selection & { branch: 
   const results = [...searchable.values()].filter(path => path.join('/').toLowerCase().includes(search.trim().toLowerCase()));
   const fileKey = file ? JSON.stringify([repositoryId, branch, file.join('/')]) : '';
   const cursor = positions[fileKey]?.selection;
+  const SourceEditor = independent ? RepositoryWorkingEditor : DraftEditor;
   const activeSubmission=!!submission&&showSubmission;
   const activeDocument = !!file && !activeSubmission && !diff && !historyDiff;
   useEffect(()=>{if(submissionKey){setSubmissionName('');setShowSubmission(true);setDiff(null);setHistoryDiff(null);setFocus(false);setShowFiles(true);}},[submissionKey]);
@@ -234,6 +236,7 @@ function Explorer({ selection, repository }: { selection: Selection & { branch: 
   return (
     <div className="module-stack ide-workbench">
       <ModuleTopbar title="Code Editor">
+        {independent && <Link to="/code-editor">Drafts</Link>}
         <Link className="ide-repository" to="/repositories" title="Switch repository"><Code2 size={17} aria-hidden="true" />{repository}</Link>
         {submission?<FileWorkspacePicker/>:<BranchPicker/>}
         <span className="ide-spacer" />
@@ -280,7 +283,7 @@ function Explorer({ selection, repository }: { selection: Selection & { branch: 
           <div className="editor-document" hidden={!!diff || !!historyDiff}>
             {submission&&<div className="ide-submitted-document" hidden={!activeSubmission}><SubmittedDraftEditor key={submissionKey} {...submission} scope={{repositoryId,branch}} onName={setSubmissionName} onClose={()=>{setShowSubmission(false);const next=new URLSearchParams(params);next.delete('submission');next.delete('file');setParams(next,{replace:true});}} onSaved={path=>{setChangesVersion(v=>v+1);setChangesSide('right');setShowChanges(true);setTab('changes');setFocus(false);setDiff(path);}}/></div>}
             {!activeSubmission&&!file && <div className="ide-empty"><Code2 size={64} strokeWidth={1} aria-hidden="true" /><h2>Start editing</h2><p>Choose an HTML, CSS, or JavaScript file to view its source.</p><button type="button" onClick={() => { setFocus(false); setShowFiles(true); setSearchOpen(false); if (changesSide === 'left') setShowChanges(false); }}>Open file explorer</button></div>}
-            {!activeSubmission&&file && commit && <DraftEditor key={JSON.stringify([file, commit])}
+            {!activeSubmission&&file && commit && <SourceEditor key={JSON.stringify([file, commit])}
               {...{ repositoryId, branch, path: file, commit }} onClose={() => setFile(null)} onSaved={() => setChangesVersion(value => value + 1)} />}
           </div>
           {diff && <DraftDiff key={diff} file={diff} {...{ repositoryId, branch }} onBack={() => setDiff(null)} />}
@@ -316,7 +319,8 @@ function Explorer({ selection, repository }: { selection: Selection & { branch: 
           </div>}
           <div role="tabpanel" id={`${tabGroupId}-panel`} aria-labelledby={`${tabGroupId}-${tab}`}>
             {tab === 'changes'
-            ? <ChangedFiles {...{ repositoryId, branch }} version={changesVersion} active={diff} onCommitted={committed} onFiles={onDrafts}
+            ? independent && !submission ? <EditorDraftStaging />
+              : <ChangedFiles {...{ repositoryId, branch }} version={changesVersion} active={diff} onCommitted={committed} onFiles={onDrafts}
                 onOpen={path => {
                   setHistoryDiff(null);
                   setDiff(path);
@@ -344,7 +348,7 @@ function Explorer({ selection, repository }: { selection: Selection & { branch: 
   );
 }
 
-export function CodeEditorPage() {
+export function CodeEditorPage({ independent = false }: { independent?: boolean } = {}) {
   const [params]=useSearchParams();
   const submitted=submissionTarget(params);
   const { workspace: { selection, repositories }, saving } = useWorkspace();
@@ -354,7 +358,7 @@ export function CodeEditorPage() {
   return (
     <>
       {(!selection?.branch || saving || !active) && <>
-        <ModuleTopbar title="Code Editor">{submitted?<FileWorkspacePicker/>:<BranchPicker/>}</ModuleTopbar>
+        <ModuleTopbar title="Code Editor">{independent && <Link to="/code-editor">Drafts</Link>}{submitted?<FileWorkspacePicker/>:<BranchPicker/>}</ModuleTopbar>
         {!active && <p className="module-body">{submitted?'Choose a repository and branch above to open the submitted draft in Code Editor.':<><Link to="/repositories">Select a repository</Link> to browse its files.</>}</p>}
       </>}
       {recoveryError && <p className="workspace-alert" role="alert">
@@ -363,7 +367,7 @@ export function CodeEditorPage() {
       {unsaved > 0 && <p className="workspace-notice">Unsaved files in this session: {unsaved}. Reopen a file to continue editing or save it.</p>}
       {selection?.branch && active && !saving && (
         <Explorer key={JSON.stringify([selection.repositoryId, selection.branch])}
-          repository={active.name} selection={{ repositoryId: selection.repositoryId, branch: selection.branch }} />
+          repository={active.name} independent={independent} selection={{ repositoryId: selection.repositoryId, branch: selection.branch }} />
       )}
     </>
   );

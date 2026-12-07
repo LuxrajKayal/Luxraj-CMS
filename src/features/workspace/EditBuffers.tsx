@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../../core/auth/AuthProvider';
+import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 
-export type EditBuffer = { source: string; commit: string; revision: string | null };
+export type EditBuffer = { source: string; commit: string; revision: string | null; baseline?: DraftFile };
 export type EditorPosition = {
   selection: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
   scrollTop: number; scrollLeft: number;
@@ -19,9 +20,10 @@ type Snapshot = {
   views: Record<string, WorkspaceView>;
   positions: Record<string, EditorPosition>;
   editing: Record<string, boolean>;
+  draftLinks: Record<string, string>;
 };
 const prefix = 'luxraj-cms-editor-session-v1:';
-const empty = (): Snapshot => ({ buffers: {}, views: {}, positions: {}, editing: {} });
+const empty = (): Snapshot => ({ buffers: {}, views: {}, positions: {}, editing: {}, draftLinks: {} });
 const storageKey = (userId: string) => prefix + userId;
 
 export function readEditorRecovery(userId: string): Snapshot {
@@ -31,7 +33,7 @@ export function readEditorRecovery(userId: string): Snapshot {
       const object = (field: string) => value[field] && typeof value[field] === 'object' &&
         !Array.isArray(value[field]) ? value[field] : {};
       return { buffers: object('buffers'), views: object('views'),
-        positions: object('positions'), editing: object('editing') };
+        positions: object('positions'), editing: object('editing'), draftLinks: object('draftLinks') };
     }
   } catch {
     // Session storage might be unavailable or a previous snapshot corrupted.
@@ -49,6 +51,8 @@ const Context = createContext<{
   putPosition(key: string, position: EditorPosition): void;
   editing: Snapshot['editing'];
   setEditing(key: string, enabled: boolean): void;
+  draftLinks: Snapshot['draftLinks'];
+  linkDraft(key: string, id: string | null): void;
   recoveryError: boolean;
 } | null>(null);
 
@@ -105,10 +109,19 @@ function SessionBuffers({ userId, children }: { userId: string | null; children:
   const setEditing = useCallback((key: string, enabled: boolean) => {
     setSnapshot(current => ({ ...current, editing: { ...current.editing, [key]: enabled } }));
   }, []);
+  const linkDraft = useCallback((key: string, id: string | null) => {
+    setSnapshot(current => {
+      const draftLinks = { ...current.draftLinks };
+      if (id) draftLinks[key] = id;
+      else delete draftLinks[key];
+      return { ...current, draftLinks };
+    });
+  }, []);
 
   return <Context.Provider value={{
     buffers: snapshot.buffers, put, remove, views: snapshot.views, putView,
-    positions: snapshot.positions, putPosition, editing: snapshot.editing, setEditing, recoveryError,
+    positions: snapshot.positions, putPosition, editing: snapshot.editing, setEditing, draftLinks: snapshot.draftLinks,
+    linkDraft, recoveryError,
   }}>{children}</Context.Provider>;
 }
 

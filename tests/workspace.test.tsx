@@ -505,9 +505,9 @@ test('changing branches in the repository view requires confirmation and opens C
     fireEvent.click(next);
     await screen.findByRole('heading', { name: 'Code Editor' });
     expect(request).toHaveBeenCalledWith({ action: 'select', repositoryId: 1, branch: 'next' });
-    expect(request).toHaveBeenCalledWith(
+    await waitFor(() => expect(request).toHaveBeenCalledWith(
       { action: 'tree', repositoryId: 1, branch: 'next', path: [] }, expect.any(AbortSignal),
-    );
+    ));
   } finally {
     confirm.mockRestore();
   }

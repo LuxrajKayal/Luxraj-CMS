@@ -220,6 +220,7 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
     {preview && <ModulePanel title={`${preview.doc.entry.name} · ${preview.version === 'legacy' ? 'Legacy' : 'Origin'}`}>
       <div className="workspace-actions">
         <button type="button" onClick={() => downloadDraft(preview.doc.entry.name, preview.doc.file)}>Download</button>
+        {preview.version === 'origin' && previewText != null && <Link to={'/code-editor?draft=' + preview.doc.entry.id}>Edit in Code Editor</Link>}
         <button type="button" onClick={() => setPreview(null)}>Close preview</button>
       </div>
       {previewText !== null && <pre className="draft-preview">{previewText}</pre>}

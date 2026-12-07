@@ -40,7 +40,7 @@ export function RepositoriesPage() {
       const previous = `${currentRepository?.name ?? `Repository #${selection.repositoryId}`} / ${selection.branch ?? 'no branch'}`;
       const next = `${nextRepository.name} / ${nextRepository.defaultBranch}`;
       if (!window.confirm(`Want to switch from ${previous} to ${next}?`)) return;
-      if (await select(repositoryId)) navigate('/code-editor');
+      if (await select(repositoryId)) navigate('/code-editor?source=repository');
       return;
     }
 
@@ -52,7 +52,7 @@ export function RepositoriesPage() {
     if (!active || saving || branch === selection?.branch) return;
     if (selection?.branch &&
         !window.confirm(`Want to switch from ${active.name} / ${selection.branch} to ${active.name} / ${branch}?`)) return;
-    if (await select(active.id, branch)) navigate('/code-editor');
+    if (await select(active.id, branch)) navigate('/code-editor?source=repository');
   }
 
   function view(next: Mode) {
@@ -99,7 +99,7 @@ export function RepositoriesPage() {
                 {branch}{branch === active.defaultBranch && <small>Default</small>}
               </label>)}
             </fieldset>
-            {selection?.branch && !saving && <p><Link className="workspace-primary" to="/code-editor">Open with Code Editor</Link></p>}
+            {selection?.branch && !saving && <p><Link className="workspace-primary" to="/code-editor?source=repository">Open with Code Editor</Link></p>}
           </>
         ) : (
           <>
