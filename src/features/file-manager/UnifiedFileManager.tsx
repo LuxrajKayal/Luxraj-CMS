@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Database, Files, Folder, FolderOpen, GitBranch, GitGraph, Maximize, Minimize2, Moon, PanelLeft, RefreshCw, Search, Settings, Sun, X } from 'lucide-react';
 import { DraftFileManager } from './DraftFileManager';
 import FileManagerPage from './FileManagerPage';
@@ -26,6 +26,7 @@ const activities = [{ id:'files', name:'Explorer', icon:Files }, { id:'source', 
   { id:'search', name:'Search', icon:Search }, { id:'graph', name:'Commit Graph', icon:GitGraph }] as const;
 export default function UnifiedFileManager() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const activity = params.get('activity') || 'files';
   const repository = location.pathname.endsWith('/repository') || params.get('storage') === 'repository' || params.get('profile') === '1';
@@ -45,7 +46,7 @@ export default function UnifiedFileManager() {
   const [inspect, setInspect] = useState<DraftFile | null>(null);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
-  const [graphScope,setGraphScope] = useState<RepositoryScope | null>(null);
+  const [graphScope,setGraphScope] = useState<RepositoryScope | null | undefined>(undefined);
   const [graphFile,setGraphFile] = useState<HistoryFile | null>(null);
   const [picker,setPicker] = useState<'file' | 'folder' | null>(null);
   const [detached,setDetached] = useState(false);
@@ -81,9 +82,9 @@ export default function UnifiedFileManager() {
     try{const result=await draftRequest({action:'fs_read',id:file.entryId},c.signal);if(!c.signal.aborted)setInspect(result)}
     catch(e){if(!c.signal.aborted)setError(workspaceError(e))}
   }
-  const eligible = (listing?.entries ?? []).filter(entry => entry.name.toLowerCase()!=='.temp' && listing?.ancestors[0]?.name.toLowerCase()!=='.temp' && !staged.some(file=>file.entryId===entry.id));
+  const eligible = (listing?.entries ?? []).filter(entry => entry.kind==='file' && entry.name.toLowerCase()!=='.temp' && listing?.ancestors[0]?.name.toLowerCase()!=='.temp' && !staged.some(file=>file.entryId===entry.id));
   const scope = workspace.repositories.find(r=>r.id===workspace.selection?.repositoryId);
-  const selectGraph = graphScope ?? (scope && workspace.selection?.branch ? {repositoryId:scope.id,repository:scope.name,branch:workspace.selection.branch} : null);
+  const selectGraph = graphScope !== undefined ? graphScope : (scope && workspace.selection?.branch ? {repositoryId:scope.id,repository:scope.name,branch:workspace.selection.branch} : null);
   const style={'--editor-sidebar-width':width+'px'} as CSSProperties;
   return <EditorThemeContext.Provider value={theme}><div className="workspace module-stack ide-workbench unified-editor unified-file-manager" data-theme={theme} style={style}>
     <header className="ide-titlebar"><FolderOpen size={17}/>
@@ -146,11 +147,11 @@ export default function UnifiedFileManager() {
         const directory=await resolveDraftDirectory(parent);
         const p=new URLSearchParams();if(directory)p.set('folder',directory);
         if(picker==='file'){const list=await draftRequest({action:'fs_list',directory});const file=list.entries.find(e=>e.kind==='file'&&e.name===selected.path.at(-1));if(!file)throw Error('draft_missing');p.set('reveal',file.id)}
-        window.location.hash='/file-manager'+(p.size?'?'+p:'');
+        navigate('/file-manager'+(p.size?'?'+p:''));
       }else{
         const p=new URLSearchParams({repositoryId:String(selected.scope.repositoryId),branch:selected.scope.branch,path:parent.join('/')});
         if(picker==='file')p.set('reveal',selected.path.join('/'));
-        window.location.hash='/file-manager/repository?'+p;
+        navigate('/file-manager/repository?'+p);
       }
       setPicker(null);
     }}/>}

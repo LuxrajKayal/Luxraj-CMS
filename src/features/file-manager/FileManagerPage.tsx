@@ -260,11 +260,11 @@ export default function FileManagerPage({ independent = false, embedded = false,
   const requestedRepo = Number(parameters.get('repositoryId') ?? 0), requestedBranch = parameters.get('branch');
   const requested = useRef('');
   useEffect(() => {
-    if (!embedded || profileMode || !requestedRepo || !requestedBranch || saving || (selection?.repositoryId === requestedRepo && selection.branch === requestedBranch)) return;
+    if (!embedded || profileMode || !requestedRepo || !requestedBranch || saving) return;
     const key = requestedRepo + ':' + requestedBranch;
     if (requested.current === key) return;
     requested.current = key;
-    void select(requestedRepo, requestedBranch);
+    if (selection?.repositoryId !== requestedRepo || selection.branch !== requestedBranch) void select(requestedRepo, requestedBranch);
   }, [embedded, profileMode, requestedRepo, requestedBranch, saving, selection?.repositoryId, selection?.branch, select]);
   const [location, setLocation] = useState<ProfilePictureLocation | null | undefined>(undefined);
   const [error, setError] = useState('');
@@ -278,8 +278,9 @@ export default function FileManagerPage({ independent = false, embedded = false,
     return () => controller.abort();
   }, [profileMode]);
   const allowed = !profileMode || (location && location.repositoryId === selection?.repositoryId && location.branch === selection.branch);
-  const canOpen = !saving && allowed && !!selection?.branch && (!embedded || profileMode || !requestedRepo || (selection.repositoryId === requestedRepo && selection.branch === requestedBranch));
-  const initialFolder = embedded && !profileMode && parameters.get('path') ? parameters.get('path')!.split('/') : [];
+  const matchingReveal = !embedded || profileMode || !requestedRepo || (selection?.repositoryId === requestedRepo && selection.branch === requestedBranch);
+  const canOpen = !saving && allowed && !!selection?.branch;
+  const initialFolder = matchingReveal && embedded && !profileMode && parameters.get('path') ? parameters.get('path')!.split('/') : [];
   return <div className="module-stack">
     <ModuleTopbar title="File Manager"><FileWorkspacePicker disabled={busy} /></ModuleTopbar>
     {error && <p role="alert">{error}</p>}
@@ -291,7 +292,7 @@ export default function FileManagerPage({ independent = false, embedded = false,
     {!profileMode && !selection?.branch && <p className="module-body">Select a repository and branch to manage files.</p>}
     {canOpen && <Manager key={JSON.stringify([selection.repositoryId, selection.branch, profileMode, embedded ? parameters.get('path') : null, embedded ? parameters.get('reveal') : null])}
       scope={{ repositoryId: selection.repositoryId, branch: selection.branch! }} profile={profileMode ? location ?? undefined : undefined}
-      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} independent={independent} embedded={embedded} query={query} initialFolder={initialFolder} reveal={parameters.get('reveal')} />}
+      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} independent={independent} embedded={embedded} query={query} initialFolder={initialFolder} reveal={matchingReveal ? parameters.get('reveal') : null} />}
   </div>;
 }
 

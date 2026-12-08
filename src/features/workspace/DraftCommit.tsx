@@ -3,7 +3,9 @@ import { Link, useHref, useSearchParams } from 'react-router';
 import type { DraftCommitScope, PendingDraftCommit, StagedDraft } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { CommitReceipt, CommitReview, Directory, Repository } from '../../../supabase/functions/_shared/workspace-contracts';
 import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
-import { workspaceError } from './api';
+import { workspaceError, workspaceRequest } from './api';
+import { CompareFiles } from '../file-manager/FileComparison';
+import type { FilePayload, ReviewFile } from '../../../supabase/functions/_shared/workspace-contracts';
 import { draftFilesEvent, draftRequest } from './draftFiles';
 import { UniversalFilePicker } from '../file-manager/UniversalFilePicker';
 import type { RepositoryScope } from '../file-manager/editorStorage';
@@ -69,9 +71,25 @@ export function PendingDraftCommits({ integrated = false }: { integrated?: boole
   </ModulePanel>;
 }
 
-function ReviewDialog({ review, busy, confirm, cancel }: {
-  review: CommitReview; busy: boolean; confirm(): void; cancel(): void;
+function ReviewDialog({ review, busy, confirm, cancel, inspectScope }: {
+  review: CommitReview; busy: boolean; confirm(): void; cancel(): void; inspectScope?: DraftCommitScope;
 }) {
+  const [selected, setSelected] = useState<ReviewFile | null>(null);
+  const [comparison, setComparison] = useState<{ original: FilePayload | null; proposed: FilePayload } | null>(null);
+  const [inspectError, setInspectError] = useState('');
+  useEffect(() => {
+    if (!selected?.working || !selected.file || !inspectScope) return;
+    const controller = new AbortController(); setComparison(null); setInspectError('');
+    const working = selected.working; const metadata = selected.file;
+    void (async () => {
+      const draft = await draftRequest({ action: 'fs_read', id: working.entryId }, controller.signal);
+      if (draft.entry.generation !== working.generation || draft.file.sha256 !== metadata.sha256) throw new Error('draft_changed');
+      const original = metadata.originalBlob ? (await workspaceRequest({ action: 'file_inspect', ...inspectScope, path: selected.path.split('/'), commit: review.head }, controller.signal)).original : null;
+      if (metadata.originalBlob && original?.blob !== metadata.originalBlob) throw new Error('commit_file_conflict');
+      if (!controller.signal.aborted) setComparison({ original, proposed: draft.file });
+    })().catch(error => { if (!controller.signal.aborted) setInspectError(workspaceError(error)); });
+    return () => controller.abort();
+  }, [selected, inspectScope?.repositoryId, inspectScope?.branch, review.head]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (dialog.current?.showModal) dialog.current.showModal();
@@ -85,7 +103,9 @@ function ReviewDialog({ review, busy, confirm, cancel }: {
     <pre>{review.message}</pre>
     <ul>{review.files.map(item => <li key={item.path}>
       <span>{item.path}</span> <small>{item.file?.originalBlob ? 'Update' : 'New file'} · {item.file?.size} bytes</small>
+      {inspectScope && item.working && <button type="button" disabled={busy} onClick={() => setSelected(item)}>Compare {item.path}</button>}
     </li>)}</ul>
+    {selected && <section><button type="button" onClick={() => { setSelected(null); setComparison(null); setInspectError(''); }}>Close comparison</button>{inspectError && <p role="alert">{inspectError} · If the destination is not the active workspace, select that repository and branch in File Manager before reviewing.</p>}{comparison && <CompareFiles path={selected.path} {...comparison}/>}</section>}
     <div className="workspace-actions">
       <button type="button" disabled={busy} onClick={confirm}>{busy ? 'Publishing…' : 'Confirm commit'}</button>
       <button type="button" disabled={busy} onClick={cancel}>Cancel review</button>
@@ -219,7 +239,7 @@ export function RepositoryExplorerPage({ integrated = false, initialIntent, them
             directory: [...directory, ...(additional ? additional.split('/') : [])], ...intent })))}>Review commit</button>
       </div>}
     </ModulePanel>}
-    {review && <ReviewDialog review={review} busy={busy} confirm={() => void confirm(review)} cancel={() => void run(async () => {
+    {review && <ReviewDialog review={review} busy={busy} inspectScope={integrated ? { repositoryId, branch } : undefined} confirm={() => void confirm(review)} cancel={() => void run(async () => {
       await draftRequest({ action: 'fs_publish_cancel', reviewId: review.id });
       setReview(null);
     })} />}

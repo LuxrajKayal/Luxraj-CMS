@@ -51,7 +51,7 @@ export function DraftFileManager({ embedded = false, query = '', onListing }: { 
     const controller = new AbortController();
     draftRequest({ action: 'fs_read', id: reveal }, controller.signal).then(async file => {
       const old = file.entry.legacy ? await draftRequest({ action: 'fs_read', id: reveal, version: 'legacy' }, controller.signal) : null;
-      if (!controller.signal.aborted) { setOrigin(file); setLegacy(old); setReplacement(null); }
+      if (!controller.signal.aborted) { setOrigin(file); setLegacy(old); setReplacement(null); setSearch(current => { const next = new URLSearchParams(current); if (file.entry.parentId) next.set('folder', file.entry.parentId); else next.delete('folder'); return next; }, { replace: true }); }
     }).catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
     return () => controller.abort();
   }, [embedded, reveal, submissionId]);
