@@ -55,16 +55,19 @@ export function DraftFileManager({ embedded = false, query = '', onListing }: { 
     }).catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
     return () => controller.abort();
   }, [embedded, reveal, submissionId]);
+  useEffect(() => {
+    if (embedded && origin && origin.entry.parentId !== search.get('folder')) { setOrigin(null); setLegacy(null); setReplacement(null); }
+  }, [embedded, search.get('folder'), origin?.entry.id]);
   return <div className="module-stack workspace">
     {!embedded && <ModuleTopbar title="File Manager"><Link to="/file-manager/repository">Repository files</Link></ModuleTopbar>}
-    <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(current => {
+    <div hidden={embedded && !!origin} className="fm-draft-browser"><DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(current => {
       const next = new URLSearchParams(current);
       if (folder) next.set('folder', folder);
       else next.delete('folder');
       return next;
     })}
       openFile={entry => void open(entry)} query={query} highlight={reveal} onListing={onListing} openFolderLink={embedded}
-      actions={embedded ? ids => <StageSelection ids={ids}/> : undefined} />
+      actions={embedded ? ids => <StageSelection ids={ids}/> : undefined} /></div>
     {submission && submissionId && submissionFileId && <ModulePanel title={'Submitted file · ' + submission.taskId}>
       <FileSide path={submission.file.name} name="Submitted file" value={submission.file} />
       <button type="button" disabled={busy || submission.file.contents === null}

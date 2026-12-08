@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useHref, useSearchParams } from 'react-router';
+import { Link, useHref, useOutletContext, useSearchParams } from 'react-router';
 import type { DraftCommitScope, PendingDraftCommit, StagedDraft } from '../../../supabase/functions/_shared/draft-filesystem';
 import type { CommitReceipt, CommitReview, Directory, Repository } from '../../../supabase/functions/_shared/workspace-contracts';
 import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
@@ -10,6 +10,7 @@ import { draftFilesEvent, draftRequest } from './draftFiles';
 import { UniversalFilePicker } from '../file-manager/UniversalFilePicker';
 import type { RepositoryScope } from '../file-manager/editorStorage';
 import type { EditorTheme } from './EditorTheme';
+import type { WorkspaceContext } from './WorkspaceLayout';
 
 const intentKey = 'luxraj:working-commit-intent';
 export type Intent = { message: string; revisions: string[] };
@@ -74,11 +75,15 @@ export function PendingDraftCommits({ integrated = false }: { integrated?: boole
 function ReviewDialog({ review, busy, confirm, cancel, inspectScope }: {
   review: CommitReview; busy: boolean; confirm(): void; cancel(): void; inspectScope?: DraftCommitScope;
 }) {
+  const workspace = useOutletContext<WorkspaceContext | null>();
   const [selected, setSelected] = useState<ReviewFile | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [switching, setSwitching] = useState(false);
+  const needsScope = !!selected?.file?.originalBlob && !!inspectScope && (workspace?.workspace.selection?.repositoryId !== inspectScope.repositoryId || workspace?.workspace.selection?.branch !== inspectScope.branch);
   const [comparison, setComparison] = useState<{ original: FilePayload | null; proposed: FilePayload } | null>(null);
   const [inspectError, setInspectError] = useState('');
   useEffect(() => {
-    if (!selected?.working || !selected.file || !inspectScope) return;
+    if (!selected?.working || !selected.file || !inspectScope || needsScope) return;
     const controller = new AbortController(); setComparison(null); setInspectError('');
     const working = selected.working; const metadata = selected.file;
     void (async () => {
@@ -89,7 +94,7 @@ function ReviewDialog({ review, busy, confirm, cancel, inspectScope }: {
       if (!controller.signal.aborted) setComparison({ original, proposed: draft.file });
     })().catch(error => { if (!controller.signal.aborted) setInspectError(workspaceError(error)); });
     return () => controller.abort();
-  }, [selected, inspectScope?.repositoryId, inspectScope?.branch, review.head]);
+  }, [selected, inspectScope?.repositoryId, inspectScope?.branch, review.head, needsScope, retry]);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (dialog.current?.showModal) dialog.current.showModal();
@@ -103,12 +108,12 @@ function ReviewDialog({ review, busy, confirm, cancel, inspectScope }: {
     <pre>{review.message}</pre>
     <ul>{review.files.map(item => <li key={item.path}>
       <span>{item.path}</span> <small>{item.file?.originalBlob ? 'Update' : 'New file'} · {item.file?.size} bytes</small>
-      {inspectScope && item.working && <button type="button" disabled={busy} onClick={() => setSelected(item)}>Compare {item.path}</button>}
+      {inspectScope && item.working && <button type="button" disabled={busy} onClick={() => { setComparison(null); setInspectError(''); setSelected(item); }}>Compare {item.path}</button>}
     </li>)}</ul>
-    {selected && <section><button type="button" onClick={() => { setSelected(null); setComparison(null); setInspectError(''); }}>Close comparison</button>{inspectError && <p role="alert">{inspectError} · If the destination is not the active workspace, select that repository and branch in File Manager before reviewing.</p>}{comparison && <CompareFiles path={selected.path} {...comparison}/>}</section>}
+    {selected && <section><button type="button" onClick={() => { setSelected(null); setComparison(null); setInspectError(''); }}>Close comparison</button>{needsScope && workspace && inspectScope && <><p>Select the reviewed repository and branch as the active workspace to inspect its existing file.</p><button type="button" disabled={busy || switching} onClick={() => {setSwitching(true); void workspace.select(inspectScope.repositoryId, inspectScope.branch).then(ok=>{if(ok)setRetry(v=>v+1);else setInspectError('Could not select the reviewed destination.')}).finally(()=>setSwitching(false))}}>Select reviewed destination for comparison</button></>}{inspectError && <p role="alert">{inspectError}</p>}{comparison && <CompareFiles path={selected.path} {...comparison} textDiff/>}</section>}
     <div className="workspace-actions">
-      <button type="button" disabled={busy} onClick={confirm}>{busy ? 'Publishing…' : 'Confirm commit'}</button>
-      <button type="button" disabled={busy} onClick={cancel}>Cancel review</button>
+      <button type="button" disabled={busy || switching} onClick={confirm}>{busy ? 'Publishing…' : 'Confirm commit'}</button>
+      <button type="button" disabled={busy || switching} onClick={cancel}>Cancel review</button>
     </div>
   </dialog>;
 }

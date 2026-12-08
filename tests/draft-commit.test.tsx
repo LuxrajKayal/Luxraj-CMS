@@ -1,7 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
-import { DraftCommitControls, RepositoryExplorerPage } from '../src/features/workspace/DraftCommit';
+import { DraftCommitControls, RepositoryExplorerPage, type Intent } from '../src/features/workspace/DraftCommit';
 import type { DraftFilesystemRequest } from '../supabase/functions/_shared/draft-filesystem';
 
 const request = vi.hoisted(() => vi.fn());
@@ -61,4 +62,49 @@ test('Commit opens the repository picker after staging and still requires review
   fireEvent.click(within(review).getByRole('button', { name: 'Confirm commit' }));
   await screen.findByRole('link', { name: sha.slice(0, 12) });
   expect(request).toHaveBeenCalledWith({ action: 'fs_publish_confirm', branch: 'test', repositoryId: 1, reviewId: 'review' });
+});
+
+test('Integrated Source Control reuses the universal picker and existing commit review without opening a tab', async () => {
+  const files = [{ path: 'nested/page.html', revision: 'stage-revision', entryId: 'identity', size: 5 }];
+  const sha = 'b'.repeat(40);
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  request.mockImplementation((body: DraftFilesystemRequest) => {
+    switch (body.action) {
+      case 'fs_publish_repositories': return Promise.resolve({ repositories: [{ id: 1, name: 'fixture/site', defaultBranch: 'test', private: true }] });
+      case 'fs_publish_branches': return Promise.resolve({ branches: ['test'] });
+      case 'fs_publish_tree': return Promise.resolve({ commit: sha, entries: body.directory.length ? [] : [{ name: 'website', kind: 'folder' }] });
+      case 'fs_publish_review':
+        expect(body.directory).toEqual(['website', 'new']);
+        expect(body.revisions).toEqual(['stage-revision']);
+        return Promise.resolve({ id: 'review', message: body.message, repository: 'fixture/site', branch: 'test', head: sha,
+          files: [{ ...files[0], path: 'website/new/nested/page.html', file: { originalBlob: null, size: 5 } }] });
+      case 'fs_publish_confirm': return Promise.resolve({ sha, retained: 0, fileCount: 1, cleanupPending: false, url: 'https://example.com/commit' });
+      default: throw new Error(body.action);
+    }
+  });
+  function Integrated() {
+    const [intent, setIntent] = useState<Intent | null>(null);
+    return <><DraftCommitControls files={files} onIntent={setIntent}/>{intent && <RepositoryExplorerPage integrated initialIntent={intent} onClose={()=>setIntent(null)}/>}</>;
+  }
+  render(<MemoryRouter><Integrated/></MemoryRouter>);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'Publish integrated' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
+  expect(open).not.toHaveBeenCalled();
+  let picker = await screen.findByRole('dialog', { name: 'Open Folder' });
+  await within(picker).findByRole('option', { name: 'fixture/site' });
+  fireEvent.change(within(picker).getByRole('combobox', { name: 'Repository' }), { target: { value: '1' } });
+  picker = await screen.findByRole('dialog', { name: 'Open Folder' });
+  await within(picker).findByRole('option', { name: 'test' });
+  fireEvent.change(within(picker).getByRole('combobox', { name: 'Branch' }), { target: { value: 'test' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Open folder website' }));
+  await waitFor(()=>expect(within(screen.getByRole('dialog',{name:'Open Folder'})).getByRole<HTMLButtonElement>('button',{name:'Open'}).disabled).toBe(false));
+  fireEvent.click(within(screen.getByRole('dialog',{name:'Open Folder'})).getByRole('button',{name:'Open'}));
+  fireEvent.change(await screen.findByRole('textbox',{name:'New subfolder path (optional)'}),{target:{value:'new'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review commit'}));
+  const review=await screen.findByRole('dialog',{name:'Confirm GitHub commit'});
+  expect(within(review).getByText('website/new/nested/page.html')).toBeTruthy();
+  expect(request.mock.calls.map(([body])=>body.action)).not.toContain('fs_publish_confirm');
+  fireEvent.click(within(review).getByRole('button',{name:'Confirm commit'}));
+  await screen.findByRole('link',{name:sha.slice(0,12)});
+  expect(request).toHaveBeenCalledWith({action:'fs_publish_confirm',repositoryId:1,branch:'test',reviewId:'review'});
 });

@@ -81,7 +81,15 @@ export function FileSide({ path, name, value }: { path: string; name: string; va
   </section>;
 }
 
-export function CompareFiles({ path, original, proposed }: Omit<Comparison, 'draft'> & { path: string }) {
+export function CompareFiles({ path, original, proposed, textDiff = false }: Omit<Comparison, 'draft'> & { path: string; textDiff?: boolean }) {
+  if (textDiff) {
+    const previous = diffText(original), next = diffText(proposed);
+    if (previous !== null && next !== null) return <section className="file-compare website-text-comparison" aria-label="File comparison">
+      <h2>{original ? 'Replacement' : 'New file'} · {path}</h2>
+      <Suspense fallback={<p role="status">Loading diff viewer…</p>}><MonacoDiff path={path} original={previous} proposed={next}/></Suspense>
+      <details><summary>File properties and downloads</summary><CompareFiles path={path} original={original} proposed={proposed}/></details>
+    </section>;
+  }
   return <section className="file-compare" aria-label="File comparison">
     <h2>{original ? 'Replacement' : 'New file'} · {path}</h2>
     <div className="file-compare-grid">

@@ -15,3 +15,5 @@
 .unified-file-manager .draft-entries--grid li { border:1px solid var(--ide-line); }
 .unified-file-manager .fm-content .file-compare-grid,.unified-file-manager .fm-content .file-compare-sides { min-width:0; }
 .unified-file-manager .fm-content .file-side { overflow:auto; }
+
+.unified-file-manager .fm-draft-browser[hidden] { display:none !important; }

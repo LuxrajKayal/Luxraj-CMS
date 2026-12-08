@@ -67,6 +67,7 @@ export default function UnifiedFileManager() {
   },[]);
   const onListing = useCallback((data: DraftDirectory | null)=>setListing(data),[]);
   function showActivity(value:string) {
+    if(value!=='source' && intent) setIntent(null);
     setFocus(false);setSidebar(true);
     setParams(old=>{const p=new URLSearchParams(old);p.set('activity',value);if(value==='files'){p.delete('legacy');p.delete('review');p.delete('commit');}return p});
     if(value!=='search')setQuery('');
