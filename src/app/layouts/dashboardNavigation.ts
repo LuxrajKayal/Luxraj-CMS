@@ -4,7 +4,6 @@ export const dashboardNavigation = [
   { label: 'Code Editor', path: '/code-editor' },
   { label: 'File Manager', path: '/file-manager' },
   { label: 'Website Controls', path: '/website-controls' },
-  { label: 'Source Control', path: '/source-control' },
   { label: 'App Engine', path: '/app-engine' },
   { label: 'Code Injector', path: '/code-injector' },
   { label: 'Users & Permissions', path: '/users-permissions' },

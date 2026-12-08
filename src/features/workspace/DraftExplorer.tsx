@@ -88,12 +88,16 @@ export function DraftFilePicker({ choose, cancel, multiple = false, accept, busy
 type Edit = { kind: 'folder' } | { kind: 'rename' | 'move'; entry: DraftEntry }
   | { kind: 'delete'; ids: string[]; preview: DraftDeletePreview } | { kind: 'restore'; entry: DraftEntry };
 
-export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
+export function DraftExplorer({ directory, onDirectory, actions, openFile, query = '', highlight, onListing, openFolderLink }: {
   directory: string | null; onDirectory(value: string | null): void;
   actions?(selection: string[]): ReactNode;
   openFile?(entry: DraftEntry): void;
+  query?: string; highlight?: string | null;
+  onListing?(value: DraftDirectory | null): void;
+  openFolderLink?: boolean;
 }) {
   const { data, error, refresh } = useDraftDirectory(directory);
+  useEffect(() => { onListing?.(data); }, [data, onListing]);
   const [selection, select] = useState<string[]>([]);
   const [view, setView] = useState<'list' | 'grid'>('list');
   const [sort, setSort] = useState<'name' | 'recent' | 'size'>('name');
@@ -105,7 +109,7 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
   const upload = useRef<HTMLInputElement>(null);
-  const rows = [...(data?.entries ?? [])].sort((left, right) => {
+  const rows = [...(data?.entries ?? [])].filter(entry => entry.name.toLowerCase().includes(query.trim().toLowerCase())).sort((left, right) => {
     if (left.kind !== right.kind) return left.kind === 'folder' ? -1 : 1;
     const order = sort === 'size' ? (left.size ?? 0) - (right.size ?? 0)
       : sort === 'recent' ? right.updatedAt.localeCompare(left.updatedAt)
@@ -171,6 +175,7 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
       {single && <>
         <button type="button" disabled={busy} onClick={() => { setRename(single.name); setEdit({ kind: 'rename', entry: single }); }}>Rename</button>
         <button type="button" disabled={busy} onClick={() => setEdit({ kind: 'move', entry: single })}>Move</button>
+        {openFolderLink && single.kind === 'folder' && <Link to={'/code-editor?folder=' + encodeURIComponent(single.id)}>Open folder in Code Editor</Link>}
       </>}
       <button type="button" disabled={busy || !selection.length} onClick={() => void run(async () =>
         setEdit({ kind: 'delete', ids: selection, preview: await draftRequest({ action: 'fs_delete_preview', ids: selection }) }))}>Delete</button>
@@ -183,7 +188,7 @@ export function DraftExplorer({ directory, onDirectory, actions, openFile }: {
       onDrop={event => { event.preventDefault(); addFiles(event.dataTransfer.files); }}>
       {data && rows.length === 0 && <p>This folder is empty. Drop files here or use Import files.</p>}
       <ul className={`draft-entries draft-entries--${view}`}>
-        {rows.map(entry => <li key={entry.id}>
+        {rows.map(entry => <li key={entry.id} data-revealed={highlight === entry.id ? 'true' : undefined}>
           <input type="checkbox" aria-label={`Select ${entry.name}`} checked={selection.includes(entry.id)}
             onChange={event => select(all => event.target.checked ? [...all, entry.id] : all.filter(id => id !== entry.id))} />
           <button type="button" className="draft-entry-name" onClick={() => show(entry)}>

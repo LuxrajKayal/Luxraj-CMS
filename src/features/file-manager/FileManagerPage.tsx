@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { File, Folder } from 'lucide-react';
 import { maxFileBytes, type FileInspection, type FilePayload, type ProfilePictureLocation, type StoredFile } from '../../../supabase/functions/_shared/workspace-contracts';
 import { decodeBytes, encodeBytes, filePath, sha256 } from '../../../supabase/functions/_shared/file-bytes';
 import { ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { useEditBuffers } from '../workspace/EditBuffers';
 import { memberRequest, workspaceError, workspaceRequest } from '../workspace/api';
 import { useWorkspace } from '../workspace/WorkspaceLayout';
-import { FileDraftComparison, CompareFiles } from './FileComparison';
+import { FileDraftComparison, CompareFiles, FileSide } from './FileComparison';
 import { FileWorkspacePicker, FolderPicker, useFileDirectory, type FileScope } from './FileDestination';
 import { verifyPublicPicture } from './profile-proof';
 import {memberFile} from '../people/memberFiles';
@@ -17,8 +18,10 @@ import { draftRequest, packDraft, writeDraftFile } from '../workspace/draftFiles
 type SubmissionImport={submissionId:string;fileId:string;taskId:string;output:MemberOutput};
 type Item = { id: number; file: File; name: string; submission?:SubmissionImport; preview?: { inspected: FileInspection; proposed: FilePayload }; error?: string };
 
-function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, independent }: { scope: FileScope; profile?: ProfilePictureLocation; onBusy(value: boolean): void;submissionId?:string;fileId?:string;onImported(submissionId:string,fileId:string):void;independent?:boolean }) {
-  const [folder, setFolder] = useState(() => profile?.folder.split('/') ?? []);
+function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, independent, embedded, query = '', initialFolder = [], reveal }: { scope: FileScope; profile?: ProfilePictureLocation; onBusy(value: boolean): void;submissionId?:string;fileId?:string;onImported(submissionId:string,fileId:string):void;independent?:boolean; embedded?: boolean; query?: string; initialFolder?: string[]; reveal?: string | null }) {
+  const [folder, setFolder] = useState(() => profile?.folder.split('/') ?? initialFolder);
+  const [remotePreview, setRemotePreview] = useState<{ path: string; value: FilePayload | null } | null>(null);
+  const [browseView, setBrowseView] = useState<'list' | 'grid'>('list');
   const [items, setItems] = useState<Item[]>([]);
   const [drafts, setDrafts] = useState<StoredFile[]>([]);
   const [current, setCurrent] = useState<StoredFile | null>(null);
@@ -162,6 +165,21 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, ind
     });
   }
 
+  function openRemote(name: string) {
+    if (!directory) return;
+    const path = [...folder, name];
+    setPreviewId(null); setCurrent(null);
+    void run('Opening ' + name + '…', async signal => {
+      const inspected = await workspaceRequest({ action: 'file_inspect', ...scope, path, commit: directory.commit }, signal);
+      if (!signal.aborted) setRemotePreview({ path: path.join('/'), value: inspected.original });
+    });
+  }
+  const revealed = useRef('');
+  useEffect(() => {
+    if (!embedded || !reveal || !directory || revealed.current === reveal || !directory.entries.some(entry => entry.kind === 'file' && [...folder, entry.name].join('/') === reveal)) return;
+    revealed.current = reveal;
+    openRemote(reveal.split('/').at(-1)!);
+  }, [embedded, reveal, directory]);
   const visibleDrafts = drafts.filter(item => !profile ||
     (item.path.split('/').slice(0, -1).join('/') === profile.folder && item.mime === 'image/webp'));
   const inspected = items.filter(item => !!item.preview);
@@ -169,9 +187,16 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, ind
     {draftDestination && <DraftDirectoryPicker cancel={() => setDraftDestination(null)} choose={saveCopies} />}
     {profile && <p>Staging WebP pictures for <code>{profile.folder}</code> · <Link to="/settings/profile-picture-location">Edit location</Link></p>}
     {!profile && <FolderPicker folder={folder} directory={directory} disabled={!!busy} choose={path => {
-      setFolder(path); setPreviewId(null); setItems(list => list.map(item => ({ ...item, preview: undefined, error: undefined })));
+      setFolder(path); setRemotePreview(null); setPreviewId(null); setItems(list => list.map(item => ({ ...item, preview: undefined, error: undefined })));
     }} />}
     {directoryError && <p role="alert">{directoryError}</p>}
+    {embedded && !profile && <section aria-label="Repository files"><div className="workspace-actions">
+      <strong>{folder.join('/') || 'Repository root'}</strong>
+      <Link to="/code-editor" state={{ editorTarget: { ...scope, path: folder.join('/'), folder: true } }}>Open folder in Code Editor</Link>
+      <button type="button" aria-pressed={browseView === 'list'} onClick={() => setBrowseView('list')}>List</button><button type="button" aria-pressed={browseView === 'grid'} onClick={() => setBrowseView('grid')}>Grid</button>
+    </div><ul className={'draft-entries draft-entries--' + browseView}>{directory?.entries.filter(entry => entry.name.toLowerCase().includes(query.trim().toLowerCase())).map(entry => <li key={entry.name} data-revealed={reveal === [...folder,entry.name].join('/') ? 'true' : undefined}>
+      <button type="button" disabled={!!busy} className="draft-entry-name" onClick={() => entry.kind === 'folder' ? (setFolder([...folder, entry.name]), setRemotePreview(null), setPreviewId(null), setItems(list => list.map(item => ({...item, preview: undefined, error: undefined})))) : openRemote(entry.name)}>{entry.kind === 'folder' ? <Folder size={17}/> : <File size={17}/>} {entry.name}</button>
+    </li>)}</ul>{remotePreview && <section><div className="workspace-actions"><Link to="/code-editor" state={{editorTarget: {...scope, path: remotePreview.path}}}>Open in Code Editor</Link><button type="button" onClick={() => setRemotePreview(null)}>Close file</button></div><FileSide path={remotePreview.path} name="Repository file" value={remotePreview.value}/></section>}</section>}
     <div className="workspace-actions">
       <label>Upload files <input type="file" multiple disabled={!!busy || !directory} onChange={event => {
         const picked = Array.from(event.target.files ?? []).map(file => ({ id: ++sequence.current, file, name: file.name }));
@@ -226,12 +251,21 @@ function Manager({ scope, profile, onBusy, submissionId, fileId, onImported, ind
   </div>;
 }
 
-export default function FileManagerPage({ independent = false }: { independent?: boolean } = {}) {
-  const { workspace: { selection }, saving } = useWorkspace();
+export default function FileManagerPage({ independent = false, embedded = false, query = '' }: { independent?: boolean; embedded?: boolean; query?: string } = {}) {
+  const { workspace: { selection }, saving, select } = useWorkspace();
   const [parameters,setParameters] = useSearchParams();
   const submissionId=parameters.get('submission')??undefined,fileId=parameters.get('file')??undefined;
   function clearImported(id:string,file:string){if(id!==submissionId||file!==fileId)return;const next=new URLSearchParams(parameters);next.delete('submission');next.delete('file');next.delete('prepare');setParameters(next,{replace:true});}
   const profileMode = parameters.get('profile') === '1';
+  const requestedRepo = Number(parameters.get('repositoryId') ?? 0), requestedBranch = parameters.get('branch');
+  const requested = useRef('');
+  useEffect(() => {
+    if (!embedded || profileMode || !requestedRepo || !requestedBranch || saving || (selection?.repositoryId === requestedRepo && selection.branch === requestedBranch)) return;
+    const key = requestedRepo + ':' + requestedBranch;
+    if (requested.current === key) return;
+    requested.current = key;
+    void select(requestedRepo, requestedBranch);
+  }, [embedded, profileMode, requestedRepo, requestedBranch, saving, selection?.repositoryId, selection?.branch, select]);
   const [location, setLocation] = useState<ProfilePictureLocation | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -244,7 +278,8 @@ export default function FileManagerPage({ independent = false }: { independent?:
     return () => controller.abort();
   }, [profileMode]);
   const allowed = !profileMode || (location && location.repositoryId === selection?.repositoryId && location.branch === selection.branch);
-  const canOpen = !saving && allowed && !!selection?.branch;
+  const canOpen = !saving && allowed && !!selection?.branch && (!embedded || profileMode || !requestedRepo || (selection.repositoryId === requestedRepo && selection.branch === requestedBranch));
+  const initialFolder = embedded && !profileMode && parameters.get('path') ? parameters.get('path')!.split('/') : [];
   return <div className="module-stack">
     <ModuleTopbar title="File Manager"><FileWorkspacePicker disabled={busy} /></ModuleTopbar>
     {error && <p role="alert">{error}</p>}
@@ -254,9 +289,9 @@ export default function FileManagerPage({ independent = false }: { independent?:
         : <p><Link to="/settings/profile-picture-location">Configure the author picture location</Link></p>}
     </div>}
     {!profileMode && !selection?.branch && <p className="module-body">Select a repository and branch to manage files.</p>}
-    {canOpen && <Manager key={JSON.stringify([selection.repositoryId, selection.branch, profileMode])}
+    {canOpen && <Manager key={JSON.stringify([selection.repositoryId, selection.branch, profileMode, embedded ? parameters.get('path') : null, embedded ? parameters.get('reveal') : null])}
       scope={{ repositoryId: selection.repositoryId, branch: selection.branch! }} profile={profileMode ? location ?? undefined : undefined}
-      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} independent={independent} />}
+      onBusy={setBusy} submissionId={submissionId} fileId={fileId} onImported={clearImported} independent={independent} embedded={embedded} query={query} initialFolder={initialFolder} reveal={parameters.get('reveal')} />}
   </div>;
 }
 

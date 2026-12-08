@@ -25,7 +25,7 @@ export function StageSelection({ ids }: { ids: string[] }) {
   </>;
 }
 
-export function DraftStaging({ controls }: { controls?(files: StagedDraft[]): ReactNode }) {
+export function DraftStaging({ controls, onInspect }: { controls?(files: StagedDraft[]): ReactNode; onInspect?(file: StagedDraft): void }) {
   const [files, setFiles] = useState<StagedDraft[] | null>(null);
   const [included, setIncluded] = useState<string[]>([]);
   const [error, setError] = useState('');
@@ -73,6 +73,7 @@ export function DraftStaging({ controls }: { controls?(files: StagedDraft[]): Re
       <label><input type="checkbox" checked={included.includes(file.revision)} aria-label={`Select staged ${file.path}`}
         onChange={event => setIncluded(current => event.target.checked ? [...current, file.revision]
           : current.filter(id => id !== file.revision))} /> {file.path}</label>
+      {onInspect && <button type="button" className="ide-open-row" onClick={() => onInspect(file)}>Inspect {file.path}</button>}
     </li>)}</ul>
     {controls?.(selected)}
   </ModulePanel>;

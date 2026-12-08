@@ -5,11 +5,11 @@ import './dashboard-layout.css';
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../core/auth/AuthProvider';
 import { useEditBuffers } from '../../features/workspace/EditBuffers';
-import { AppWindow, Box, Braces, FileSearch, Folder, FolderUp, GitBranch, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users, MessageSquare } from 'lucide-react';
+import { AppWindow, Box, Braces, FileSearch, Folder, FolderUp, House, ListChecks, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users, MessageSquare } from 'lucide-react';
 import { Brand } from '../../shared/ui/Brand';
 import { pendingChangesEvent, workspaceRequest, memberRequest } from '../../features/workspace/api';
 
-const icons = [House, Folder, Braces, FolderUp, AppWindow, GitBranch, Box, FileSearch, Users, ListChecks, MessageSquare, Settings];
+const icons = [House, Folder, Braces, FolderUp, AppWindow, Box, FileSearch, Users, ListChecks, MessageSquare, Settings];
 
 export function DashboardLayout() {
   const { signOut, message, session } = useAuth();
@@ -93,7 +93,7 @@ export function DashboardLayout() {
           <ul>
             {dashboardNavigation.map(({ label, path }, index) => {
               const Icon = icons[index];
-              const count = path === '/source-control' ? draftCount : path === '/pending-reviews' ? reviewCount : path === '/chat' ? chat.unread : 0;
+              const count = path === '/file-manager' ? draftCount : path === '/pending-reviews' ? reviewCount : path === '/chat' ? chat.unread : 0;
               const description = count ? label + ' (' + count + (path === '/chat' ? ' unread)' : ' pending)') : label;
               return <li key={path}><NavLink to={path} title={description} aria-label={label}
                 aria-description={count ? count + (path === '/chat' ? ' unread messages' : ' pending changes') : undefined} onClick={() => {

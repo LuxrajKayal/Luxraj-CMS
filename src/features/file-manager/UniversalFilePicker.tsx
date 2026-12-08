@@ -80,6 +80,7 @@ export function UniversalFilePicker({ mode, initial, name, draftOnly, repository
     {!repositoryOnly && <button type="button" aria-pressed={provider === 'draft'} disabled={busy} onClick={() => {
       setProvider('draft'); setInitialPath(editingTemp ? fixedPath?.slice(0, -1).join('/') ?? '' : ''); setError('');
     }}><Database size={16}/>Drafts</button>}
+    {!repositoryOnly && <><button type="button" disabled title="R2 is not connected">R2 Private · Not connected</button><button type="button" disabled title="R2 is not connected">R2 Public · Not connected</button></>}
   </div>;
   const scopeControls = provider === 'repository' && editingTemp ? <p className="website-hint" role="status">{editorTempRepository} · {editorTempBranch} — editing files are stored in .temp. Git history retains saved contents.</p> : provider === 'repository' ? <div className="universal-storage-scope">
     <label>Repository <select value={repositoryId} disabled={busy} onChange={event => {

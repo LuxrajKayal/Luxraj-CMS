@@ -10,9 +10,6 @@ import {
 import { WorkspaceLayout } from '../../features/workspace/WorkspaceLayout';
 import { RepositoriesPage } from '../../features/workspace/RepositoriesPage';
 import { CodeEditorPage } from '../../features/workspace/CodeEditorPage';
-import { SourceControlPage } from '../../features/workspace/SourceControlPage';
-import { DraftExplorerPage } from '../../features/workspace/DraftExplorer';
-import { RepositoryExplorerPage } from '../../features/workspace/DraftCommit';
 import { SettingsLayout } from '../../features/settings/SettingsLayout';
 import { DraftManagementPage } from '../../features/settings/DraftManagementPage';
 import { StorageManagementPage } from '../../features/settings/StorageManagementPage';
@@ -30,13 +27,12 @@ function CodeEditorRepositoryRedirect() {
 }
 const ChatPage = lazy(() => import('../../features/chat/ChatPage'));
 const CodeInjectorPage = lazy(() => import('../../features/code-injector/CodeInjectorPage'));
-const FileManagerPage = lazy(() => import('../../features/file-manager/FileManagerPage'));
-const DraftFileManager = lazy(() => import('../../features/file-manager/DraftFileManager').then(module => ({ default: module.DraftFileManager })));
-function FileManagerEntry() {
-  const { search } = useLocation();
-  const params = new URLSearchParams(search);
-  return params.get('profile') === '1' ? <Navigate to={'/file-manager/repository' + search} replace />
-    : <Suspense fallback={<p role="status">Loading File Manager…</p>}><DraftFileManager /></Suspense>;
+const UnifiedFileManager = lazy(() => import('../../features/file-manager/UnifiedFileManager'));
+function FileManagerEntry() { return <Suspense fallback={<p role="status">Loading File Manager…</p>}><UnifiedFileManager /></Suspense>; }
+function SourceControlRedirect({ legacy = false, commit = false }: { legacy?: boolean; commit?: boolean }) {
+  const { search } = useLocation(); const params = new URLSearchParams(search);
+  params.set('activity', 'source'); if (legacy) params.set('legacy','1'); if (commit) params.set('commit','1');
+  return <Navigate to={'/file-manager?' + params.toString()} replace/>;
 }
 const WebsiteControlsPage = lazy(() => import('../../features/website-controls/WebsiteControlsPage'));
 const UsersPermissionsPage = lazy(() => import('../../features/people/UsersPermissionsPage'));
@@ -88,23 +84,23 @@ export function AppRoutes() {
           </Suspense>} />
           <Route path="/chat" element={<Suspense fallback={<p role="status">Loading chat…</p>}><ChatPage /></Suspense>} />
           <Route path="/pending-reviews" element={<Suspense fallback={<p role="status">Loading reviews…</p>}><PendingReviews /></Suspense>} />
-          <Route path="/source-control" element={<DraftExplorerPage />} />
-          <Route path="/source-control/drafts" element={<DraftExplorerPage />} />
-          <Route path="/source-control/commit" element={<RepositoryExplorerPage />} />
+          <Route path="/source-control" element={<SourceControlRedirect />} />
+          <Route path="/source-control/drafts" element={<SourceControlRedirect />} />
+          <Route path="/source-control/commit" element={<SourceControlRedirect commit />} />
           <Route path="/code-editor" element={<CodeEditorPage />} />
           <Route path="/code-editor/repository" element={<CodeEditorRepositoryRedirect />} />
           <Route path="/code-editor/submission" element={<SubmissionRouteRedirect to="/code-editor"/>} />
-          <Route path="/file-manager" element={<FileManagerEntry />} />
+          <Route element={<WorkspaceLayout allowDisconnected />}>
+            <Route path="/file-manager" element={<FileManagerEntry />} />
+            <Route path="/file-manager/repository" element={<FileManagerEntry />} />
+            <Route path="/file-manager/submission" element={<SubmissionRouteRedirect to="/file-manager"/>} />
+            <Route path="/source-control/repository-changes" element={<SourceControlRedirect legacy />} />
+          </Route>
           {githubConnectionEnabled && (
             <Route element={<WorkspaceLayout />}>
               <Route path="/repositories" element={<RepositoriesPage />} />
-              <Route path="/file-manager/submission" element={<SubmissionRouteRedirect to="/file-manager"/>} />
-              <Route path="/source-control/repository-changes" element={<SourceControlPage />} />
               <Route path="/website-controls" element={<Suspense fallback={<p role="status">Loading Website Controls…</p>}>
                 <WebsiteControlsPage independent />
-              </Suspense>} />
-              <Route path="/file-manager/repository" element={<Suspense fallback={<p role="status">Loading File Manager…</p>}>
-                <FileManagerPage independent />
               </Suspense>} />
             </Route>
           )}

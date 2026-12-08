@@ -210,7 +210,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
   }, [submission?.submission, submission?.file]);
   useEffect(() => {
     // Existing deep links stay valid, but they all enter this same workbench.
-    const target = location.state?.editorTarget as { repositoryId: number; branch: string; path: string; review?: boolean } | undefined;
+    const target = location.state?.editorTarget as { repositoryId: number; branch: string; path: string; review?: boolean; folder?: boolean } | undefined;
     const draft = params.get('draft'), folder = params.get('folder');
     const explicitRepository = params.get('source') === 'repository';
     const key = JSON.stringify([location.key, draft, folder, explicitRepository, target]);
@@ -233,6 +233,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
       if (!repository || !branch) { setPopup({ kind: 'folder' }); return; }
       const scope = { repositoryId: repository.id, repository: repository.name, branch };
       if (target?.review) { setCompare({ kind: 'legacy', scope, path: target.path }); setUnified(old => ({ ...old, graphScope: scope })); }
+      else if (target?.folder) await openFolder({ provider: 'repository', scope, path: target.path ? target.path.split('/') : [] });
       else if (target?.path) await openFile({ provider: 'repository', scope, path: target.path.split('/') });
       else await openFolder({ provider: 'repository', scope, path: [] });
     }
@@ -339,6 +340,8 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
   const distinctSearch = [...new Map(searchFiles.map(file => [locationKey(file), file])).values()];
   const currentDiff = compare?.kind === 'working' ? session.documents.find(item => item.document.id === compare.id) : null;
   const statusPosition = active?.position?.selection;
+  const revealLocation = active ? displayLocation(active.document) : null;
+  const revealUrl = revealLocation?.provider === 'repository' ? '/file-manager/repository?' + new URLSearchParams({ repositoryId: String(revealLocation.scope.repositoryId), branch: revealLocation.scope.branch, path: revealLocation.path.slice(0,-1).join('/'), reveal: revealLocation.path.join('/') }).toString() : active?.document.provider === 'draft' ? '/file-manager?' + new URLSearchParams({ ...(active.document.draft.entry.parentId ? { folder: active.document.draft.entry.parentId } : {}), reveal: active.document.draft.entry.id }).toString() : active?.document.provider === 'repository' && active.document.temp && !active.document.temp.storage ? '/file-manager?' + new URLSearchParams({ reveal: active.document.temp.id }).toString() : null;
   const sidebarStyle = { '--editor-sidebar-width': sidebarWidth + 'px' } as CSSProperties;
 
   return <EditorThemeContext.Provider value={session.theme}>
@@ -427,6 +430,7 @@ export function CodeEditorPage(_props: { independent?: boolean } = {}) {
           {active && !compare && !showSubmission && <div className="ide-document-path">
             <span className="ide-path-name">{currentDocument?.provider === 'repository' ? currentDocument.location.scope.repository + ' / ' + currentDocument.location.scope.branch + ' / ' : 'Drafts / '}{currentDocument?.location.path.join('/')}</span>
             <span className="ide-spacer"/>
+            {revealUrl && <Link to={revealUrl} title="Reveal in File Manager" aria-label="Reveal in File Manager"><FolderOpen size={15}/></Link>}
             {currentDocument?.provider === 'repository' && currentDocument.temp && <span className="ide-muted">.temp</span>}
             <button type="button" onClick={() => updateDoc(active.document.id, old => ({ ...old, readOnly: !old.readOnly }))} title={active.readOnly ? 'Enable editing' : 'Read-only mode'} aria-label={active.readOnly ? 'Enable editing' : 'Read-only mode'}>{active.readOnly ? <Lock size={15}/> : <Pencil size={15}/>}</button>
             <button type="button" aria-label="Save" title="Save" onClick={() => choosePopup('save')}><Save size={15}/></button>

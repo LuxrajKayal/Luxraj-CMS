@@ -5,9 +5,12 @@ import type { CommitReceipt, CommitReview, Directory, Repository } from '../../.
 import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { workspaceError } from './api';
 import { draftFilesEvent, draftRequest } from './draftFiles';
+import { UniversalFilePicker } from '../file-manager/UniversalFilePicker';
+import type { RepositoryScope } from '../file-manager/editorStorage';
+import type { EditorTheme } from './EditorTheme';
 
 const intentKey = 'luxraj:working-commit-intent';
-type Intent = { message: string; revisions: string[] };
+export type Intent = { message: string; revisions: string[] };
 
 function readIntent(): Intent | null {
   try {
@@ -16,12 +19,13 @@ function readIntent(): Intent | null {
   } catch { return null; }
 }
 
-export function DraftCommitControls({ files }: { files: StagedDraft[] }) {
+export function DraftCommitControls({ files, onIntent }: { files: StagedDraft[]; onIntent?(intent: Intent): void }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const href = useHref('/source-control/commit');
   function open() {
     setError('');
+    if (onIntent) { onIntent({ message: message.trim(), revisions: files.map(file => file.revision) }); return; }
     const tab = window.open('about:blank', '_blank');
     if (!tab) { setError('Allow pop-ups for the CMS to open Repository Explorer.'); return; }
     try {
@@ -42,7 +46,7 @@ export function DraftCommitControls({ files }: { files: StagedDraft[] }) {
   </div>;
 }
 
-export function PendingDraftCommits() {
+export function PendingDraftCommits({ integrated = false }: { integrated?: boolean } = {}) {
   const [pending, setPending] = useState<PendingDraftCommit[]>([]);
   useEffect(() => {
     const changes = () => void draftRequest({ action: 'fs_publish_pending' })
@@ -58,7 +62,7 @@ export function PendingDraftCommits() {
   if (!pending.length) return null;
   return <ModulePanel title="Pending publication verification">
     <ul>{pending.map(item => <li key={item.id}>
-      <Link target="_blank" rel="noopener" to={`/source-control/commit?review=${item.id}`}>
+      <Link target={integrated ? undefined : '_blank'} rel="noopener" to={integrated ? `/file-manager?activity=source&review=${item.id}` : `/source-control/commit?review=${item.id}`}>
         Verify {item.repository} · {item.branch}
       </Link>
     </li>)}</ul>
@@ -89,10 +93,12 @@ function ReviewDialog({ review, busy, confirm, cancel }: {
   </dialog>;
 }
 
-export function RepositoryExplorerPage() {
+export function RepositoryExplorerPage({ integrated = false, initialIntent, theme = 'dark', onClose }: { integrated?: boolean; initialIntent?: Intent; theme?: EditorTheme; onClose?(): void } = {}) {
   const [search] = useSearchParams();
   const pendingId = search.get('review');
-  const [intent, setIntent] = useState(readIntent);
+  const [intent, setIntent] = useState<Intent | null>(() => initialIntent ?? readIntent());
+  const [picker, setPicker] = useState(integrated && !pendingId);
+  const [chosenScope, setChosenScope] = useState<RepositoryScope | null>(null);
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [repositoryId, setRepository] = useState(0);
   const [branches, setBranches] = useState<string[]>([]);
@@ -117,30 +123,30 @@ export function RepositoryExplorerPage() {
         setPending(item);
         setSha(item.sha ?? '');
       }).catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
-    } else if (intent) {
+    } else if (intent && !integrated) {
       draftRequest({ action: 'fs_publish_repositories' }, controller.signal)
         .then(result => { if (!controller.signal.aborted) setRepositories(result.repositories); })
         .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
     }
     return () => controller.abort();
-  }, [intent, pendingId]);
+  }, [intent, pendingId, integrated]);
   useEffect(() => {
-    if (!repositoryId) return;
+    if (integrated || !repositoryId) return;
     const controller = new AbortController();
     draftRequest({ action: 'fs_publish_branches', repositoryId }, controller.signal)
       .then(result => { if (!controller.signal.aborted) setBranches(result.branches); })
       .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
     return () => controller.abort();
-  }, [repositoryId]);
+  }, [repositoryId, integrated]);
   useEffect(() => {
-    if (!repositoryId || !branch) return;
+    if (integrated || !repositoryId || !branch) return;
     const controller = new AbortController();
     setTree(null);
     draftRequest({ action: 'fs_publish_tree', repositoryId, branch, directory: path ? path.split('/') : [] }, controller.signal)
       .then(result => { if (!controller.signal.aborted) setTree(result); })
       .catch(error => { if (!controller.signal.aborted) setError(workspaceError(error)); });
     return () => controller.abort();
-  }, [repositoryId, branch, path]);
+  }, [repositoryId, branch, path, integrated]);
 
   async function run(operation: () => Promise<void>) {
     setError('');
@@ -175,11 +181,18 @@ export function RepositoryExplorerPage() {
   }
 
   return <div className="module-stack workspace">
-    <ModuleTopbar title="Repository Explorer"><Link to="/source-control">Back to Source Control</Link></ModuleTopbar>
+    <ModuleTopbar title={integrated ? 'Commit destination and review' : 'Repository Explorer'}>{integrated ? <button type="button" disabled={busy || !!review} onClick={onClose}>Back to staged files</button> : <Link to="/source-control">Back to Source Control</Link>}</ModuleTopbar>
     {error && <p className="module-body" role="alert">{error}
       {pendingId && !pending && <> <Link to={'/source-control/repository-changes?recover=' + pendingId}>Open repository-bound review</Link></>}</p>}
     {!intent && !pendingId && !pending && !receipt && <p className="module-body">Stage files and press Commit in Source Control to choose a destination.</p>}
-    {intent && !pendingId && <ModulePanel title="Commit destination">
+    {integrated && intent && !pendingId && <ModulePanel title="Commit destination">
+      <button type="button" disabled={busy || !!review} onClick={() => setPicker(true)}>{chosenScope ? chosenScope.repository + ' / ' + chosenScope.branch + ' / ' + (path || '/') : 'Choose repository, branch and folder…'}</button>
+      {picker && <UniversalFilePicker mode="folder" repositoryOnly theme={theme} initial={chosenScope ? { provider: 'repository', scope: chosenScope, path: directory } : undefined}
+        onCancel={() => setPicker(false)} onPick={location => { if (location.provider !== 'repository') return; setChosenScope(location.scope); setRepository(location.scope.repositoryId); setBranch(location.scope.branch); setDirectory(location.path); setAdditional(''); setPicker(false); }}/>} 
+      {chosenScope && <div className="workspace-actions"><label>New subfolder path (optional)<input value={additional} disabled={busy || !!review} onChange={event => setAdditional(event.target.value)}/></label>
+        <button type="button" disabled={busy || !!review} onClick={() => void run(async () => setReview(await draftRequest({ action: 'fs_publish_review', repositoryId, branch, directory: [...directory, ...(additional ? additional.split('/') : [])], ...intent })))}>Review commit</button></div>}
+    </ModulePanel>}
+    {!integrated && intent && !pendingId && <ModulePanel title="Commit destination">
       <div className="workspace-actions">
         <label>Repository <select value={repositoryId} disabled={busy} onChange={event => {
           setRepository(Number(event.target.value)); setBranches([]); setBranch(''); setDirectory([]); setTree(null); setError('');

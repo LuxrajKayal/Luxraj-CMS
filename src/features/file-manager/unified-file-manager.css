@@ -1,0 +1,17 @@
+/* Reuse Code Editor chrome; only File Manager layout adjustments. */
+.unified-file-manager .fm-viewport { overflow:auto; }
+.unified-file-manager .fm-content { min-height:0; min-width:0; padding:.5rem; }
+.unified-file-manager .fm-content[hidden] { display:none !important; }
+.unified-file-manager .fm-content .module-stack { height:auto; min-height:0; overflow:visible; }
+.unified-file-manager .fm-content .module-panel { min-width:0; border:1px solid var(--ide-line); background:var(--ide-bg); }
+.unified-file-manager .ide-primary-body .module-panel { border:0; background:transparent; }
+.unified-file-manager .ide-primary-body .workspace-actions { flex-wrap:wrap; }
+.unified-file-manager .ide-primary-body .commit-controls { display:grid; gap:6px; }
+.unified-file-manager .ide-primary-body .commit-controls button { background:#1768b0; color:white; }
+.unified-file-manager .fm-stage-row { padding:3px; border-bottom:1px solid var(--ide-line); overflow-wrap:anywhere; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.unified-file-manager .draft-entries li[data-revealed=true] { background:var(--ide-select); outline:1px solid var(--ide-accent); }
+.unified-file-manager .ide-open-row { text-decoration:none; }
+.unified-file-manager .draft-entries li { padding:4px; border-bottom:1px solid var(--ide-line); }
+.unified-file-manager .draft-entries--grid li { border:1px solid var(--ide-line); }
+.unified-file-manager .fm-content .file-compare-grid,.unified-file-manager .fm-content .file-compare-sides { min-width:0; }
+.unified-file-manager .fm-content .file-side { overflow:auto; }

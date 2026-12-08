@@ -1,21 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { DraftEntry, DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
+import type { DraftDirectory, DraftEntry, DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { ModulePanel, ModuleTopbar } from '../../shared/ui/ModuleChrome';
 import { memberRequest, workspaceError } from '../workspace/api';
+import { StageSelection } from '../workspace/DraftStaging';
 import { DraftDirectoryPicker, DraftExplorer } from '../workspace/DraftExplorer';
 import { draftRequest, packDraft } from '../workspace/draftFiles';
+import { editorTempMime } from '../../../supabase/functions/_shared/editor-temporary';
 import { FileSide } from './FileComparison';
 import type { MemberOutput } from '../../../supabase/functions/_shared/member-contracts';
 import './file-manager.css';
 
-export function DraftFileManager() {
+export function DraftFileManager({ embedded = false, query = '', onListing }: { embedded?: boolean; query?: string; onListing?(value: DraftDirectory | null): void } = {}) {
   const [search, setSearch] = useSearchParams();
   const [origin, setOrigin] = useState<DraftFile | null>(null);
   const [legacy, setLegacy] = useState<DraftFile | null>(null);
   const [replacement, setReplacement] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const reveal = search.get('reveal');
   const submissionId = search.get('submission');
   const submissionFileId = search.get('file');
   const [submission, setSubmission] = useState<{ file: MemberOutput; taskId: string } | null>(null);
@@ -43,15 +46,25 @@ export function DraftFileManager() {
       setLegacy(file.entry.legacy ? await draftRequest({ action: 'fs_read', id: entry.id, version: 'legacy' }) : null);
     });
   }
+  useEffect(() => {
+    if (!embedded || !reveal || submissionId) return;
+    const controller = new AbortController();
+    draftRequest({ action: 'fs_read', id: reveal }, controller.signal).then(async file => {
+      const old = file.entry.legacy ? await draftRequest({ action: 'fs_read', id: reveal, version: 'legacy' }, controller.signal) : null;
+      if (!controller.signal.aborted) { setOrigin(file); setLegacy(old); setReplacement(null); }
+    }).catch(failure => { if (!controller.signal.aborted) setError(workspaceError(failure)); });
+    return () => controller.abort();
+  }, [embedded, reveal, submissionId]);
   return <div className="module-stack workspace">
-    <ModuleTopbar title="File Manager"><Link to="/file-manager/repository">Repository files</Link></ModuleTopbar>
+    {!embedded && <ModuleTopbar title="File Manager"><Link to="/file-manager/repository">Repository files</Link></ModuleTopbar>}
     <DraftExplorer directory={search.get('folder')} onDirectory={folder => setSearch(current => {
       const next = new URLSearchParams(current);
       if (folder) next.set('folder', folder);
       else next.delete('folder');
       return next;
     })}
-      openFile={entry => void open(entry)} />
+      openFile={entry => void open(entry)} query={query} highlight={reveal} onListing={onListing} openFolderLink={embedded}
+      actions={embedded ? ids => <StageSelection ids={ids}/> : undefined} />
     {submission && submissionId && submissionFileId && <ModulePanel title={'Submitted file · ' + submission.taskId}>
       <FileSide path={submission.file.name} name="Submitted file" value={submission.file} />
       <button type="button" disabled={busy || submission.file.contents === null}
@@ -74,12 +87,12 @@ export function DraftFileManager() {
       <div className="workspace-actions">
         <button disabled={busy} type="button" onClick={() => void open(origin.entry)}>Refresh compare</button>
         <Link to={'/code-editor?draft=' + origin.entry.id}>Open in Code Editor</Link>
-        <button disabled={busy} type="button" onClick={() => { setOrigin(null); setLegacy(null); }}>Close file</button>
+        <button disabled={busy} type="button" onClick={() => { setOrigin(null); setLegacy(null); setSearch(current => { const next = new URLSearchParams(current); next.delete('reveal'); return next; }, { replace: true }); }}>Close file</button>
       </div>
-      <div className="file-compare-sides">
+      {origin.file.mime === editorTempMime ? <p>Source-linked editing file. Open it in Code Editor to inspect or publish the saved changes.</p> : <div className="file-compare-sides">
         <FileSide path={origin.entry.name} name="Origin" value={origin.file} />
         {legacy && <FileSide path={origin.entry.name} name="Legacy" value={legacy.file} />}
-      </div>
+      </div>}
       <label>Choose replacement file<input type="file" disabled={busy} onChange={event => setReplacement(event.target.files?.[0] ?? null)} /></label>
       {replacement && <button type="button" disabled={busy} onClick={() => void run(async () => {
         const file = await packDraft(new Uint8Array(await replacement.arrayBuffer()), replacement.type);
