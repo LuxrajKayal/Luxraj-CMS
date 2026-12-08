@@ -90,12 +90,12 @@ test('Integrated Source Control reuses the universal picker and existing commit 
   fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'Publish integrated' } });
   fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
   expect(open).not.toHaveBeenCalled();
-  let picker = await screen.findByRole('dialog', { name: 'Open Folder' });
-  await within(picker).findByRole('option', { name: 'fixture/site' });
-  fireEvent.change(within(picker).getByRole('combobox', { name: 'Repository' }), { target: { value: '1' } });
-  picker = await screen.findByRole('dialog', { name: 'Open Folder' });
-  await within(picker).findByRole('option', { name: 'test' });
-  fireEvent.change(within(picker).getByRole('combobox', { name: 'Branch' }), { target: { value: 'test' } });
+  // The existing picker remounts when the repository/branch scope changes.
+  // Query the live dialog instead of retaining its detached initial DOM node.
+  await screen.findByRole('option', { name: 'fixture/site' });
+  await waitFor(() => expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Repository' }).value).toBe('1'));
+  await screen.findByRole('option', { name: 'test' });
+  await waitFor(() => expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Branch' }).value).toBe('test'));
   fireEvent.click(await screen.findByRole('button', { name: 'Open folder website' }));
   await waitFor(()=>expect(within(screen.getByRole('dialog',{name:'Open Folder'})).getByRole<HTMLButtonElement>('button',{name:'Open'}).disabled).toBe(false));
   fireEvent.click(within(screen.getByRole('dialog',{name:'Open Folder'})).getByRole('button',{name:'Open'}));
