@@ -298,7 +298,7 @@ test('copies boilerplate, reviews replacement, saves the exact draft revision, a
     fireEvent.click(await screen.findByRole('link', { name: 'Review in Code Editor' }));
     expect((await screen.findByLabelText('Original source')).textContent).toBe(baseline);
     expect(screen.getByLabelText('Proposed source').textContent).toBe(
-      '<html lang="fr" data-cms-seo-type="BlogPosting" data-cms-seo="true" data-cms-website="blog"><body>Previously saved draft</body></html>',
+      '<html lang="fr" data-cms-seo-type="BlogPosting" data-cms-seo="true" data-cms-website="blog" data-cms-page-id="true" data-cms-ad="true"><body>Previously saved draft</body></html>',
     );
     expect(request.mock.calls.some(([input]) => ['confirm_commit', 'review_commit'].includes(input.action))).toBe(false);
   } finally {
