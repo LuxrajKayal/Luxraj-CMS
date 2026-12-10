@@ -47,3 +47,21 @@
   .injector-body { flex-direction: column; }
   .injector-body > .module-panel { width: auto; border-inline-end: 0; }
 }
+
+/* Boilerplate-only bulk management */
+.boilerplate .boilerplate-list { max-height: 34rem; overflow: auto; border: 1px solid var(--border); margin-block: .75rem; }
+.boilerplate .boilerplate-row { padding: .65rem; border-bottom: 1px solid var(--border); }
+.boilerplate .boilerplate-row-main { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.boilerplate .boilerplate-row-info { flex: 1; min-width: 9rem; overflow-wrap: anywhere; }
+.boilerplate .boilerplate-row-info small { display: block; }
+.boilerplate .boilerplate-row[data-available='true'] .boilerplate-row-info { opacity: .55; }
+.boilerplate .boilerplate-row-main label { display: inline-flex; align-items: center; gap: .25rem; }
+.boilerplate .boilerplate-status-summary { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .65rem; }
+.boilerplate .boilerplate-status-summary button[aria-pressed='true'] { outline: 2px solid currentColor; }
+.boilerplate .boilerplate-values { overflow-x: auto; }
+.boilerplate .boilerplate-values table { width: 100%; border-collapse: collapse; text-align: left; }
+.boilerplate .boilerplate-values th, .boilerplate .boilerplate-values td { padding: .35rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.boilerplate .boilerplate-edit { margin-top: .5rem; padding: .5rem; border: 1px solid var(--border); }
+.boilerplate [data-status='Available'] { color: #15723b; }
+.boilerplate [data-status='No Boilerplate'], .boilerplate [data-status='Invalid / Unreadable'] { color: #a82626; }
+.boilerplate [data-status='Partial'], .boilerplate [data-status='Mismatch'], .boilerplate [data-status='Partial + Mismatch'] { color: #8a5200; }
