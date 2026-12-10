@@ -10,13 +10,10 @@ export function pagesFor(category: string) {
 
 type Attributes = Record<string, string>;
 export function identification(category: string, pageKey: string): Attributes | null {
-  const page = pagesFor(category).find(option => option.cms_page_type_key === pageKey);
-  if (!websites.some(website => website.category_key === category) || !page) return null;
-  const { seo, page_id, ad } = page.eligibility;
+  if (!websites.some(website => website.category_key === category) ||
+      !pagesFor(category).some(page => page.cms_page_type_key === pageKey)) return null;
   return Object.fromEntries(Object.entries(config.generator.html_attributes).map(([name, value]) => [
-    name, value.replace('{category_key}', category).replace('{cms_page_type_key}', pageKey)
-      .replace('{seo_eligible}', String(seo)).replace('{page_id_eligible}', String(page_id))
-      .replace('{ad_eligible}', String(ad)),
+    name, value.replace('{category_key}', category).replace('{cms_page_type_key}', pageKey),
   ]));
 }
 
