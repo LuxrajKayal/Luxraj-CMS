@@ -28,7 +28,7 @@ function useConnectionStatus() {
     setAttempt(current => current + 1);
   }
 
-  return { connection, setConnection, loading, error, refresh };
+  return { connection, setConnection, loading, error, setError, refresh };
 }
 
 export function RequireGithubConnection() {
@@ -38,6 +38,7 @@ export function RequireGithubConnection() {
     <PagePanel>
       <p role="alert">{error}</p>
       <button className="github-control" type="button" onClick={refresh}>Try again</button>
+      <p><Link to="/github/connect">Open GitHub connection recovery</Link></p>
     </PagePanel>
   );
   return connection?.status === 'connected' ? <Outlet /> : <Navigate to="/github/connect" replace />;
@@ -79,7 +80,7 @@ const statusLabels = {
 
 function ConnectionControls() {
   const navigate = useNavigate();
-  const { connection, setConnection, loading, error, refresh } = useConnectionStatus();
+  const { connection, setConnection, loading, error, setError, refresh } = useConnectionStatus();
   const [working, setWorking] = useState(false);
   const [actionError, setActionError] = useState('');
 
@@ -112,6 +113,7 @@ function ConnectionControls() {
     setActionError('');
     try {
       setConnection(await githubConnection('disconnect'));
+      setError('');
     } catch (error) {
       setActionError(connectionError(error));
       refresh();
@@ -124,7 +126,15 @@ function ConnectionControls() {
   if (error || !connection) return (
     <>
       <p role="alert">{error || 'GitHub connection status is unavailable.'}</p>
-      <button className="github-control" type="button" onClick={refresh}>Try again</button>
+      <p>Live verification is unavailable. The installation may still be registered; no automatic disconnect has been performed.</p>
+      {actionError && <p role="alert">{actionError}</p>}
+      <div className="github-actions">
+        <button className="github-control" type="button" disabled={working} onClick={refresh}>Refresh status</button>
+        <button className="github-control" type="button" disabled={working} onClick={connect}>Reconnect GitHub</button>
+        <button className="github-control" type="button" disabled={working} onClick={disconnect}>Disconnect GitHub</button>
+      </div>
+      <p><a href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">Open GitHub installation settings</a></p>
+      <p>Disconnect requests removal of the GitHub App and may require manual uninstall if GitHub is unavailable. Reconnect verifies the installation before restoring access.</p>
     </>
   );
 

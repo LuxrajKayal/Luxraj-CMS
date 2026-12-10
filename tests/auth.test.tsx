@@ -271,8 +271,6 @@ test('member authorization finishes before showing any denial; later login uses 
  });
  render(<App/>);await submitLogin();
  await screen.findByText('Checking workspace access…');
- // The loading UI may render before the deferred member_context request starts.
- await waitFor(() => expect(typeof resolve).toBe('function'));
  expect(screen.queryByText('Dashboard access denied')).toBeNull();
  await act(async()=>resolve({data:{profile},error:null}));
  await screen.findByRole('heading',{name:'Author Dashboard'});

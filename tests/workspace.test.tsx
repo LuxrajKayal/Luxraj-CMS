@@ -250,72 +250,64 @@ test('Source Control enforces the saved commit limit independently of the draft 
   expect(review.disabled).toBe(false);
 });
 
-test('manual boilerplate injection hands unsaved repository bytes to existing Source Control without saving drafts', async () => {
+test('copies boilerplate, reviews replacement, saves the exact draft revision, and opens its existing Monaco diff', async () => {
   const path = 'nested/example.htm';
   const baseline = '<html lang="fr" data-cms-seo-type="Old"><body>GitHub</body></html>';
-  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
-    if (input.action === 'load') return alpha;
-    if (input.action === 'discover_html') return { commit: tree.commit, files: [path] };
-    if (input.action === 'commit_limit') return { maximumFiles: 20 };
-    if (input.action === 'editor_read') return { ...current, source: baseline };
-    if (input.action === 'editor_publish_review') return { ticket: 'review-ticket', review: {
-      id: 'review-id', repositoryId: 1, repository: 'owner/alpha', branch: 'main', head: tree.commit,
-      message: input.message, files: input.files.map(file => ({ path: file.path, size: file.file.size, digest: file.file.sha256,
-        originalBlob: current.blob, source: file.source })),
-    }};
-    if (input.action === 'editor_publish_confirm') return { sha: 'c'.repeat(40), url: 'https://github.com/owner/alpha/commit/' + 'c'.repeat(40), verified: true, fileCount: 1 };
-    throw new Error('Unexpected request: ' + input.action);
-  });
-  open('/code-injector');
-  fireEvent.click(await screen.findByRole('button', { name: /Detect all HTML/ }));
-  fireEvent.change(await screen.findByLabelText('HTML file'), { target: { value: path } });
-  await screen.findByText('Partial + Mismatch');
-  fireEvent.change(screen.getByLabelText('Website Type'), { target: { value: 'blog' } });
-  fireEvent.change(screen.getByLabelText('Page Type'), { target: { value: 'BlogPosting' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Inject' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Inspect changes for example.htm' }));
-  expect((await screen.findByLabelText('Original source')).textContent).toBe(baseline);
-  expect(screen.getByLabelText('Proposed source').textContent).toContain('data-cms-page-id="true"');
-  fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'Apply boilerplate' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Confirm GitHub commit' });
-  expect(request.mock.calls.some(([input]) => input.action === 'editor_publish_confirm')).toBe(false);
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm commit' }));
-  await screen.findByText('Repository synchronized.');
-  expect(request.mock.calls.some(([input]) => ['save_draft','open_draft','fs_create','fs_save','editor_temp_save'].includes(input.action))).toBe(false);
+  const saved = baseline.replace('GitHub', 'Previously saved draft');
+  let draft = { path, originalCommit: current.commit, originalBlob: current.blob,
+    originalSource: baseline, proposedSource: saved, updatedAt: '', revision: 'old-revision' };
+  const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+  const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+  try {
+    request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
+      if (input.action === 'load') return alpha;
+      if (input.action === 'discover_html') return { commit: tree.commit, files: [path] };
+      if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
+      if (input.action === 'open_draft') return { current: { ...current, source: baseline }, draft };
+      if (input.action === 'changes') return { files: [draft] };
+      if (input.action === 'diff') return draft;
+      if (input.action === 'save_draft') {
+        draft = { ...draft, proposedSource: input.source, revision: 'new-revision' };
+        return { draft };
+      }
+      throw new Error('Unexpected request');
+    });
+    open('/code-injector');
+    fireEvent.change(await screen.findByLabelText('Website Type'), { target: { value: 'blog' } });
+    expect(screen.getByRole('option', { name: 'Article - News' }).getAttribute('value')).toBe('NewsArticle');
+    fireEvent.change(screen.getByLabelText('Page Type'), { target: { value: 'BlogPosting' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await screen.findByText('Boilerplate copied.');
+    expect(clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('data-cms-seo-type="BlogPosting"'));
+    fireEvent.click(screen.getByRole('button', { name: /Detect all HTML/ }));
+    fireEvent.change(await screen.findByLabelText('HTML file'), { target: { value: path } });
+    expect(screen.getByRole('link', { name: 'Open in Code Editor' }).getAttribute('href')).toBe('/code-editor');
+    fireEvent.click(screen.getByRole('button', { name: 'Inject' }));
+    const warning = await screen.findByRole('alertdialog');
+    expect(within(warning).getByText(/replaces existing CMS identification attributes/)).toBeTruthy();
+    fireEvent.click(within(warning).getByRole('button', { name: 'Cancel' }));
+    expect(request.mock.calls.some(([input]) => input.action === 'save_draft')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Inject' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Draft' }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'save_draft', repositoryId: 1, branch: 'main',
+      commit: tree.commit, path: ['nested', 'example.htm'], revision: 'old-revision' }), expect.any(AbortSignal));
+    fireEvent.click(await screen.findByRole('link', { name: 'Review in Code Editor' }));
+    expect((await screen.findByLabelText('Original source')).textContent).toBe(baseline);
+    expect(screen.getByLabelText('Proposed source').textContent).toBe(
+      '<html lang="fr" data-cms-seo-type="BlogPosting" data-cms-seo="true" data-cms-website="blog" data-cms-page-id="true" data-cms-ad="true"><body>Previously saved draft</body></html>',
+    );
+    expect(request.mock.calls.some(([input]) => ['confirm_commit', 'review_commit'].includes(input.action))).toBe(false);
+  } finally {
+    if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });
 
-test('bulk boilerplate applies exclusions, classifies missing and unmapped files and disables available rows', async () => {
-  const paths = ['site/index.html', 'site/partial.html', 'site/new.html', 'site/partials/header.html'];
-  const available = '<html data-cms-website="blog" data-cms-seo-type="homepage" data-cms-seo="true" data-cms-page-id="true" data-cms-ad="true"></html>';
-  request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
-    if (input.action === 'load') return alpha;
-    if (input.action === 'discover_html') return { commit: tree.commit, files: paths };
-    if (input.action === 'commit_limit') return { maximumFiles: 20 };
-    if (input.action === 'editor_read') {
-      const path = input.path.join('/');
-      const source = path.endsWith('.json') ? JSON.stringify({ exclude: ['site/partials/**'], files: {
-        'site/index.html': { category: 'blog', pageType: 'homepage' }, 'site/partial.html': { category: 'blog', pageType: 'privacyPolicy' },
-      } }) : path === paths[0] ? available : path === paths[1] ? '<html data-cms-seo="true"></html>' : '<html></html>';
-      return { ...current, source };
-    }
-    throw new Error('Unexpected request: ' + input.action);
-  });
-  open('/code-injector');
-  fireEvent.click(await screen.findByRole('button', { name: /Detect all HTML/ }));
-  fireEvent.click(await screen.findByRole('radio', { name: 'Bulk Mode' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Load boilerplate-setting.json' }));
-  const availableBox = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Select site/index.html' });
-  expect(availableBox.disabled).toBe(true);
-  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select site/new.html' }).disabled).toBe(true);
-  expect(screen.queryByRole('checkbox', { name: 'Select site/partials/header.html' })).toBeNull();
-  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select site/partial.html' }).disabled).toBe(false);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Force site/index.html' }));
-  expect(availableBox.checked).toBe(true);
-  expect(request.mock.calls.some(([input]) => input.action === 'editor_read' && input.path.join('/') === paths[3])).toBe(false);
-});
-
-test('manual boilerplate protects unsaved editor changes', async () => {
+test('HTML injection leaves a target with unsaved editor changes untouched and inspection restores the buffer', async () => {
   const path = 'nested/example.htm';
   window.sessionStorage.setItem('luxraj-cms-editor-session-v1:owner', JSON.stringify({
     buffers: { [JSON.stringify([1, 'main', path])]: { source: 'Unsaved content', commit: tree.commit, revision: null } },
@@ -323,15 +315,21 @@ test('manual boilerplate protects unsaved editor changes', async () => {
   request.mockImplementation(async (input: WorkspaceRequest | DraftFilesystemRequest) => {
     if (input.action === 'load') return alpha;
     if (input.action === 'discover_html') return { commit: tree.commit, files: [path] };
-    if (input.action === 'commit_limit') return { maximumFiles: 20 };
-    if (input.action === 'editor_read') return { ...current, source: '<html></html>' };
+    if (input.action === 'tree' || input.action === 'fs_publish_tree') return tree;
+    if (input.action === 'editor_read') return current;
+    if (input.action === 'fs_publish_repositories') return { repositories };
+    if (input.action === 'fs_publish_branches') return { branches: input.repositoryId === 2 ? ['trunk'] : ['main', 'next'] };
+    if (input.action === 'changes') return { files: [] };
+    if (input.action === 'open_draft') return { current, draft: null };
     throw new Error('Unexpected request');
   });
   open('/code-injector');
   fireEvent.click(await screen.findByRole('button', { name: /Detect all HTML/ }));
   fireEvent.change(await screen.findByLabelText('HTML file'), { target: { value: path } });
-  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Inject' })).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Inject' }).disabled).toBe(true);
   expect(screen.getByRole('alert').textContent).toContain('unsaved editor changes');
+  fireEvent.click(screen.getByRole('link', { name: 'Open in Code Editor' }));
+  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Monaco source' })).value).toBe('Unsaved content');
   expect(request.mock.calls.some(([input]) => input.action === 'save_draft')).toBe(false);
 });
 

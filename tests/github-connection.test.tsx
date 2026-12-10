@@ -77,3 +77,38 @@ test('Settings displays selected scope and shows incomplete uninstall with a Git
     confirm.mockRestore();
   }
 });
+
+test('dashboard verification failure exposes recovery without granting dashboard access', async () => {
+  call.mockRejectedValue(new Error('unavailable'));
+  renderRoutes('/dashboard');
+  fireEvent.click(await screen.findByRole('link', { name: 'Open GitHub connection recovery' }));
+  await screen.findByRole('button', { name: 'Reconnect GitHub' });
+  expect(screen.getByRole('button', { name: 'Disconnect GitHub' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Open GitHub installation settings' }).getAttribute('href')).toBe('https://github.com/settings/installations');
+  expect(screen.queryByRole('heading', { name: 'Dashboard' })).toBeNull();
+  expect(call.mock.calls.every(([action]) => action === 'status')).toBe(true);
+});
+
+test('failed status still allows a confirmed disconnect and displays its result', async () => {
+  call.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(disconnected);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  try {
+    renderRoutes('/settings');
+    const button = await screen.findByRole('button', { name: 'Disconnect GitHub' });
+    fireEvent.click(button);
+    expect(call).not.toHaveBeenCalledWith('disconnect');
+    confirm.mockReturnValue(true);
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: 'Connect GitHub' });
+    expect(call).toHaveBeenCalledWith('disconnect');
+    expect(screen.queryByText('GitHub connection could not be checked. Try again.')).toBeNull();
+  } finally { confirm.mockRestore(); }
+});
+
+test('failed status allows reconnect via the existing backend and verifies dashboard again', async () => {
+  call.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(connected).mockResolvedValueOnce(connected);
+  renderRoutes('/github/connect');
+  fireEvent.click(await screen.findByRole('button', { name: 'Reconnect GitHub' }));
+  await screen.findByRole('heading', { name: 'Dashboard' });
+  expect(call.mock.calls).toEqual([['status'], ['start'], ['status']]);
+});
