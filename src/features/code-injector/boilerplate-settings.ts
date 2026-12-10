@@ -42,7 +42,7 @@ export function inspectBoilerplate(source: string): Inspection {
     prepareBoilerplate(source, {});
     const clean = source.replace(/^\uFEFF/, '');
     const root = parse(clean, { sourceCodeLocationInfo: true }).childNodes.find(node => 'tagName' in node && node.tagName === 'html');
-    const location = root?.sourceCodeLocation?.startTag;
+    const location = root && 'attrs' in root ? root.sourceCodeLocation?.startTag : undefined;
     if (!location) throw new Error('No explicit opening HTML tag.');
     const raw = clean.slice(location.startOffset, location.endOffset);
     // Parse only the explicit start tag so parser recovery cannot merge markers from later tags.
