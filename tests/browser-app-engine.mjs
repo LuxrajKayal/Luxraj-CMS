@@ -9,7 +9,7 @@ const chrome = process.env.CHROME_BIN || (process.platform === 'win32'
 const profile = await mkdtemp(join(tmpdir(), 'luxraj-app-engine-test-'));
 const url = 'http://127.0.0.1:4173/Luxraj-CMS/tests/app-engine-browser.html';
 const child = spawn(chrome, ['--headless', '--remote-debugging-port=0', '--disable-gpu',
-  '--disable-background-networking', '--no-first-run', '--user-data-dir=' + profile, 'about:blank'],
+  '--disable-background-networking', '--disable-dev-shm-usage', ...(process.env.CI ? ['--no-sandbox'] : []), '--no-first-run', '--user-data-dir=' + profile, 'about:blank'],
 { windowsHide: true, stdio: 'ignore' });
 let childError;
 child.on('error', error => { childError = error; });
@@ -49,13 +49,13 @@ try {
   }
   await command('Runtime.enable');
   await command('Page.navigate', { url });
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < 450; attempt++) {
     const response = await command('Runtime.evaluate', {
       expression: '[document.body?.dataset.result, document.getElementById("result")?.textContent]', returnByValue: true,
     });
     const [status, text] = response?.result?.value ?? [];
     if (status === 'pass') { console.log(text); break; }
-    if (status === 'fail' || attempt === 119) throw new Error(text + '\n' + errors.filter(Boolean).join('\n'));
+    if (status === 'fail' || attempt === 449) throw new Error(text + '\n' + errors.filter(Boolean).join('\n'));
     await delay(100);
   }
 } finally {

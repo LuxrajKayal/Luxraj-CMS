@@ -32,6 +32,17 @@ jobs:
         run: npm run build
         env:
           VITE_GITHUB_CONNECTION_ENABLED: 'true'
+      - name: Verify real Chromium sandbox compatibility
+        shell: bash
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 4173 > /tmp/cms-vite.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:4173/Luxraj-CMS/tests/app-engine-browser.html >/dev/null; then break; fi
+            sleep 1
+          done
+          CHROME_BIN=google-chrome node tests/browser-app-engine.mjs
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload compiled website

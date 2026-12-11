@@ -1,5 +1,7 @@
 import { filePath } from '../../../supabase/functions/_shared/file-bytes';
 import { maxFileBytes } from '../../../supabase/functions/_shared/workspace-contracts';
+import { openStorage, storageLimit, type StorageScope, type StorageSnapshot } from './sandbox-storage';
+import { installVirtualStorage } from './virtual-storage';
 
 export type ExecutionMode = 'internal' | 'local';
 export type SandboxModes = { input: 'local' | 'repository' | 'draft'; output: 'local' | 'draft'; directories?: boolean };
@@ -9,7 +11,7 @@ export type NativeFileRequest = { id: number; multiple: boolean; accept: string;
 export type GeneratedOutput = { name: string; blob: Blob; destination: string };
 
 // Runs inside the opaque-origin document. Keep this function independent of the CMS bundle.
-function bootstrap(nonce: string, mode: SandboxMode) {
+function bootstrap(nonce: string, mode: SandboxMode, install: typeof installVirtualStorage, snapshot: StorageSnapshot | null, limit: number) {
   const inputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.input !== 'local';
   const outputMode = () => typeof mode === 'string' ? mode === 'internal' : mode.output === 'draft';
   const appEngine = typeof mode !== 'string';
@@ -28,6 +30,10 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   const listeners = new Set<(current: File[]) => void>();
   let connected!: () => void;
   const ready = new Promise<void>(resolve => { connected = resolve; });
+  // Native-shaped synchronous storage is ready before any application script, in either mode.
+  const storage = snapshot && install(snapshot, limit, mutation => {
+    void ready.then(() => port.postMessage({ type: 'sandbox-storage-mutation', ...mutation }));
+  });
   // Remember the Blob synchronously: many applications revoke their URL immediately after clicking.
   URL.createObjectURL = function (value: Blob | MediaSource) {
     const url = nativeObjectURL.call(URL, value);
@@ -196,6 +202,7 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     port = event.ports[0];
     port.onmessage = event => {
       const message = event.data;
+      if (message?.type === 'sandbox-storage-state') { storage?.update(message); return; }
       if (!appEngine && message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
         mode = message.mode;
         pending.clear();
@@ -253,10 +260,13 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   parent.postMessage({ type: 'luxraj:ready', nonce }, '*');
 }
 
-export function controlDocument(source: string, nonce: string, mode: SandboxMode = 'internal') {
+export function controlDocument(source: string, nonce: string, mode: SandboxMode = 'internal', snapshot: StorageSnapshot | null = null) {
   // Insert before application scripts, while keeping the application's doctype and browser mode.
   const preamble = /^(?:\s|<!--[\s\S]*?-->)*(?:<!doctype(?:\s[^>]*|)>)/i.exec(source)?.[0].length ?? 0;
-  const script = '<script>(' + bootstrap.toString() + ')(' + JSON.stringify(nonce) + ',' + JSON.stringify(mode) + ')</script>';
+  // A stored string must never be able to terminate the bootstrap script.
+  const literal = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  const script = '<script>(' + bootstrap.toString() + ')(' + literal(nonce) + ',' + literal(mode) + ',(' +
+    installVirtualStorage.toString() + '),' + literal(snapshot) + ',' + storageLimit + ')</script>';
   return source.slice(0, preamble) + '<base href="about:srcdoc">' + script + source.slice(preamble);
 }
 
@@ -292,24 +302,38 @@ export function downloadDestination(name: string, configured: string[], reposito
 
 
 /** Shared opaque-origin handshake. No CMS credentials enter the frame. */
-export function connectSandbox(frame: HTMLIFrameElement, source: string, mode: SandboxMode, receive: (data: unknown) => void, connected: () => void, initialFiles: () => File[] = () => []) {
+export function connectSandbox(frame: HTMLIFrameElement, source: string, mode: SandboxMode, receive: (data: unknown) => void, connected: () => void, initialFiles: () => File[] = () => [], storageScope?: StorageScope) {
   const nonce = crypto.randomUUID();
   let port: MessagePort | undefined;
   let closed = false;
+  const storage = storageScope?.[0] ? openStorage(storageScope, message => port?.postMessage(message),
+    message => { if (!closed) receive({ type: 'bridge-error', message }); }) : undefined;
   function attach(event: MessageEvent) {
     if (closed || port || event.origin !== 'null' || event.source !== frame.contentWindow ||
         event.data?.type !== 'luxraj:ready' || event.data.nonce !== nonce) return;
     const channel = new MessageChannel();
     port = channel.port1;
-    port.onmessage = ({ data }) => { if (!closed) receive(data); };
+    port.onmessage = ({ data }) => {
+      if (storage?.receive(data)) return;
+      if (!closed) receive(data);
+    };
     frame.contentWindow!.postMessage({ type: 'luxraj:attach', nonce }, { targetOrigin: '*', transfer: [channel.port2] });
     port.postMessage({ type: 'files', files: initialFiles() });
     connected();
+    if (storage?.snapshot.error) receive({ type: 'bridge-error', message: storage.snapshot.error });
   }
   window.addEventListener('message', attach);
-  frame.srcdoc = controlDocument(source, nonce, mode);
+  frame.srcdoc = controlDocument(source, nonce, mode, storage?.snapshot ?? null);
   return {
     send(message: unknown) { if (!closed) port?.postMessage(message); },
-    close() { closed = true; port?.close(); window.removeEventListener('message', attach); frame.removeAttribute('srcdoc'); },
+    close() {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('message', attach);
+      frame.removeAttribute('srcdoc');
+      // Give already posted storage mutations a short drain window; all other bridge requests are closed immediately.
+      if (storage && port) window.setTimeout(() => { storage.close(); port?.close(); }, 150);
+      else { storage?.close(); port?.close(); }
+    },
   };
 }

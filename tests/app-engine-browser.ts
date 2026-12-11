@@ -1,3 +1,4 @@
+import { readStorage, removeSandboxStorage, storageKey, type StorageScope } from '../src/features/website-controls/sandbox-storage';
 import { prepareAppDocument } from '../src/features/app-engine/app-package';
 import { connectSandbox } from '../src/features/website-controls/bridge';
 import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
@@ -120,13 +121,73 @@ async function directoryTest() {
   } finally { session?.close(); frame.remove(); }
 }
 
+async function storageTest() {
+  const app: StorageScope = ['test-user', 'app-engine', 'fixture'];
+  const control: StorageScope = ['test-user', 'website-controls', 'fixture'];
+  const other: StorageScope = ['other-user', 'app-engine', 'fixture'];
+  const isolated: StorageScope = ['test-user', 'app-engine', 'other'];
+  const scopes = [app, control, other, isolated];
+  for (const scope of scopes) removeSandboxStorage(scope);
+  const attack = '</scr' + 'ipt><scr' + 'ipt>throw Error("injected")</scr' + 'ipt>';
+  // The fixture itself uses no CMS APIs. It runs before the bridge handshake.
+  async function launch(scope: StorageScope, code: string, mode: 'internal' | 'local' | { input: 'local'; output: 'draft' }, verify: () => boolean) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads');
+    document.body.append(frame);
+    let session: ReturnType<typeof connectSandbox> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Storage fixture timed out')), 8000);
+        function receive(event: MessageEvent) {
+          if (event.source !== frame.contentWindow || event.data?.fixture !== 'storage') return;
+          if (event.data.error) { clearTimeout(timer); window.removeEventListener('message', receive); reject(new Error(event.data.error)); return; }
+          const poll = () => {
+            if (verify()) { clearTimeout(timer); window.removeEventListener('message', receive); resolve(); }
+            else setTimeout(poll, 20);
+          };
+          poll();
+        }
+        window.addEventListener('message', receive);
+        const source = '<!doctype html><script>try{' + code +
+          ';parent.postMessage({fixture:"storage"},"*");}catch(e){parent.postMessage({fixture:"storage",error:String(e)},"*");}</'+'script>';
+        session = connectSandbox(frame, source, mode, message => {
+          const value = message as { type?: string; message?: string };
+          if (value.type === 'bridge-error') { clearTimeout(timer); window.removeEventListener('message', receive); reject(new Error(value.message)); }
+        }, () => {}, () => [], scope);
+      });
+    } finally { session?.close(); frame.remove(); }
+  }
+  const get = (scope: StorageScope, key: string) => new Map(readStorage(scope).entries).get(key);
+  try {
+    localStorage.setItem(storageKey(app), JSON.stringify([['script', attack]]));
+    await launch(app, 'if(!localStorage.getItem("script").includes("injected"))throw Error("startup seed");' +
+      'localStorage.setItem("theme","dark");localStorage.count=100;localStorage.setItem("json",JSON.stringify({enabled:true}));' +
+      'localStorage.setItem("__proto__","safe");localStorage.setItem("temporary","yes");delete localStorage.temporary;' +
+      'if(localStorage.count!=="100"||localStorage.getItem("missing")!==null||localStorage.length!==5)throw Error("sync semantics");' +
+      'if(!Object.keys(localStorage).includes("theme")||Storage.prototype.getItem.call(localStorage,"__proto__")!=="safe")throw Error("enumeration");' +
+      'if(localStorage.key(0)!=="script")throw Error("key order");localStorage.setItem("finished","yes");' +
+      'let blocked=false;try{void parent.localStorage.length}catch{blocked=true}if(!blocked)throw Error("parent access");',
+      { input: 'local', output: 'draft' }, () => get(app,'finished') === 'yes' && get(app,'json') === '{"enabled":true}' && get(app,'__proto__') === 'safe' && !get(app,'temporary'));
+    await launch(app, 'if(localStorage.getItem("theme")!=="dark"||JSON.parse(localStorage.json).enabled!==true||localStorage.count!=="100")throw Error("reopen");localStorage.removeItem("count")',
+      { input: 'local', output: 'draft' }, () => get(app,'count') === undefined);
+    await launch(control, 'if(localStorage.length!==0)throw Error("module isolation");localStorage.theme="light"', 'local', () => get(control,'theme') === 'light');
+    await launch(control, 'if(localStorage.theme!=="light")throw Error("control reopen");localStorage.clear()', 'internal', () => readStorage(control).entries.length === 0);
+    await launch(other, 'if(localStorage.length!==0)throw Error("user isolation")', 'internal', () => true);
+    await launch(isolated, 'if(localStorage.length!==0)throw Error("app isolation")', 'internal', () => true);
+    check(get(app,'theme') === 'dark', 'other app clear affected original');
+    await launch(app, 'let denied=false;try{localStorage.setItem("oversize","x".repeat(1024*1024))}catch(e){denied=e.name==="QuotaExceededError"}if(!denied)throw Error("quota");localStorage.clear()',
+      { input: 'local', output: 'draft' }, () => readStorage(app).entries.length === 0);
+  } finally { for (const scope of scopes) removeSandboxStorage(scope); }
+}
+
 (async () => {
   try {
     await test(false);
     await test(true);
     await directoryTest();
+    await storageTest();
     document.body.dataset.result = 'pass';
-    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input and nested output.';
+    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input, nested output and transparent localStorage.';
   } catch (error) {
     document.body.dataset.result = 'fail';
     document.getElementById('result')!.textContent = String(error);

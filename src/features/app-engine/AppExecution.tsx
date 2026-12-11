@@ -176,7 +176,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
         } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); log(message); }
       }, () => {
         clearTimeout(timeout); setLoading(false); setError(''); session.current?.send({ type: 'modes', ...modes() }); log('Application connected.');
-      });
+      }, () => [], [userId, 'app-engine', app.id]);
     }).catch(failure => {
       if (signal.aborted) return;
       if (member && deniedAccess(failure)) { onDenied.current(); return; }
@@ -187,7 +187,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
       request.abort(); clearTimeout(timeout); session.current?.close(); session.current = undefined; pending.current = undefined;
       appendAppLog(userId, app.id, 'Application closed.');
     };
-  }, [app.id, log, member, independent]);
+  }, [app.id, userId, log, member, independent]);
 
   useEffect(() => {
     session.current?.send({ type: 'modes', input, output });

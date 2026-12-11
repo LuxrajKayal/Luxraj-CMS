@@ -14,6 +14,7 @@ import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplore
 import { draftFolderAt, draftRequest, packDraft, updateDraftFromOutput, writeDraftFile } from '../workspace/draftFiles';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { acceptsType, unpackFile } from '../app-engine/native-client';
+import { useAuth } from '../../core/auth/AuthProvider';
 
 type Output = GeneratedOutput & { id: string; sourceId?: string; status?: 'saved' | string };
 
@@ -52,6 +53,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   const currentBuffers = useRef(buffers);
   currentBuffers.current = buffers;
   const { control, source, commit } = run;
+  const userId = useAuth().session?.user.id ?? '';
 
   useLayoutEffect(() => {
     const iframe = frame.current!;
@@ -61,6 +63,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
         if (!message || typeof message !== 'object') return;
         const data = message as { type?: string; mode?: ExecutionMode; id?: number; multiple?: boolean; accept?: string; message?: unknown; output?: unknown; outputs?: unknown };
         if (data?.type === 'mode-ready' && data.mode === modeRef.current) { setSwitching(false); return; }
+        if (data?.type === 'bridge-error') { setError(String(data.message)); return; }
         if (modeRef.current !== 'internal') return;
         if (data?.type === 'pick') { if (!nativeRequestRef.current) { setDestinationId(null); setPick(true); } }
         if (data?.type === 'native-pick' && Number.isSafeInteger(data.id) && typeof data.multiple === 'boolean') {
@@ -72,7 +75,6 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           setError('');
           return;
         }
-        if (data?.type === 'bridge-error') { setError(String(data.message)); return; }
         if (data?.type !== 'outputs' && data?.type !== 'download') return;
         try {
           const batch = independent && scope ? outputBatch(data.type === 'download' ? [data.output] : data.outputs, [])
@@ -87,13 +89,14 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : 'The application sent invalid output.');
         }
-    }, () => setConnected(true), () => modeRef.current === 'internal' ? currentFiles.current : []);
+    }, () => setConnected(true), () => modeRef.current === 'internal' ? currentFiles.current : [],
+      [userId, 'website-controls', control.id]);
     return () => {
       operations.abort();
       port.current?.close();
       port.current = undefined;
     };
-  }, [control.destinations, source, independent, scope]);
+  }, [control.destinations, control.id, source, independent, scope, userId]);
 
   useEffect(() => { port.current?.send({ type: 'files', files: mode === 'internal' ? files : [] }); }, [files, mode]);
 
