@@ -13,6 +13,7 @@ import { prepareAppDocument } from './app-package';
 import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
 import { draftRequest, updateDraftFromOutput, writeDraftFile } from '../workspace/draftFiles';
 import { useDirectoryOutput } from './DirectoryOutput';
+import { createPreferenceSession, usePreferencePanel } from '../local-preferences/session';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 
 type Destination = { scope: NativeScope; path: string };
@@ -124,6 +125,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
   const captured = outputs.filter(item => item.status !== 'saved');
   const navigationGate = useRunningAppNavigation(dirty || captured.length > 0 || saving);
   const directories = useDirectoryOutput(message => session.current?.send(message));
+  const localPreferences = usePreferencePanel();
   useEffect(() => { writePreference(prefsKey, preferences); }, [preferences, prefsKey]);
 
   useEffect(() => {
@@ -139,7 +141,12 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
       timeout = setTimeout(() => {
         if (!signal.aborted) { setError('Application communication did not initialize.'); setLoading(false); }
       }, 15_000);
+      const preferences = createPreferenceSession([userId, 'app-engine', app.id], app.name, signal,
+        data => session.current?.send(data), localPreferences.show, {
+          canWrite: () => independent && !member && modes().output === 'local',
+        });
       session.current = connectSandbox(frame.current, source, modes(), message => {
+        if (preferences.receive(message)) return;
         if (signal.aborted || !message || typeof message !== 'object') return;
         const data = message as Record<string, unknown>;
         if (independent && !member && directories.receive(data, modes().output, signal)) return;
@@ -187,7 +194,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
       request.abort(); clearTimeout(timeout); session.current?.close(); session.current = undefined; pending.current = undefined;
       appendAppLog(userId, app.id, 'Application closed.');
     };
-  }, [app.id, log, member, independent]);
+  }, [app.id, app.name, userId, log, member, independent, localPreferences.show]);
 
   useEffect(() => {
     session.current?.send({ type: 'modes', input, output });
@@ -434,6 +441,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
     {draftDestination && <DraftDirectoryPicker label="Save outputs here"
       cancel={() => setDraftDestination(false)} choose={folder => void saveDrafts(folder)} />}
     {directories.panel}
+    {localPreferences.panel}
     {destination && <NativePicker label="Choose draft destination" initial={destination.destination?.scope ?? preferences.outputScope}
       destination={destination.destination?.path ?? (preferences.destination ? preferences.destination + '/' + destination.name : destination.name)}
       onCancel={() => setOutputId(undefined)} onPick={([path], scope) => {

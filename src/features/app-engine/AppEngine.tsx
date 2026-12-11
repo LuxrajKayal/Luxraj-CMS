@@ -9,6 +9,7 @@ import { AppExecution } from './AppExecution';
 import { AppTopbar } from './PreviewChrome';
 import type { NativeApp } from '../../../supabase/functions/_shared/native-app-contracts';
 import { nativeRequest, removePreferences } from './native-client';
+import { preferenceStore } from '../local-preferences/store';
 import { workspaceError } from '../workspace/api';
 import '../website-controls/website-controls.css';
 import './app-engine.css';
@@ -147,7 +148,12 @@ function AppEngineRoutes({ member, userId, independent }: { member: boolean; use
     refreshGeneration.current++;
     setApps(current => current?.filter(item => item.id !== app.id));
     removePreferences(userId, app.id);
-    setNotice('Application deleted.');
+    try {
+      await preferenceStore([userId, 'app-engine', app.id]).reset();
+      setNotice('Application deleted.');
+    } catch {
+      setNotice('Application deleted. Local preference cleanup was unavailable in this browser.');
+    }
   }
   function save(app: NativeApp) {
     update(app);

@@ -14,6 +14,8 @@ import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplore
 import { draftFolderAt, draftRequest, packDraft, updateDraftFromOutput, writeDraftFile } from '../workspace/draftFiles';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { acceptsType, unpackFile } from '../app-engine/native-client';
+import { useAuth } from '../../core/auth/AuthProvider';
+import { createPreferenceSession, usePreferencePanel } from '../local-preferences/session';
 
 type Output = GeneratedOutput & { id: string; sourceId?: string; status?: 'saved' | string };
 
@@ -52,12 +54,20 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   const currentBuffers = useRef(buffers);
   currentBuffers.current = buffers;
   const { control, source, commit } = run;
+  const { session: authSession } = useAuth();
+  const userId = authSession?.user.id ?? '';
+  const localPreferences = usePreferencePanel();
 
   useLayoutEffect(() => {
     const iframe = frame.current!;
     const operations = new AbortController();
     request.current = operations;
+    const preferences = createPreferenceSession([userId, 'website-controls', control.id], control.name, operations.signal,
+      data => port.current?.send(data), localPreferences.show, {
+        canWrite: () => !!scope && !!independent && modeRef.current === 'local',
+      });
     port.current = connectSandbox(iframe, source, modeRef.current, message => {
+        if (preferences.receive(message)) return;
         if (!message || typeof message !== 'object') return;
         const data = message as { type?: string; mode?: ExecutionMode; id?: number; multiple?: boolean; accept?: string; message?: unknown; output?: unknown; outputs?: unknown };
         if (data?.type === 'mode-ready' && data.mode === modeRef.current) { setSwitching(false); return; }
@@ -93,7 +103,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       port.current?.close();
       port.current = undefined;
     };
-  }, [control.destinations, source, independent, scope]);
+  }, [control.destinations, control.id, control.name, source, independent, scope, userId, localPreferences.show]);
 
   useEffect(() => { port.current?.send({ type: 'files', files: mode === 'internal' ? files : [] }); }, [files, mode]);
 
@@ -364,6 +374,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       <span><i className={connected ? 'is-ready' : ''} />{switching ? 'Switching execution mode…' : reading ? 'Reading repository files…' : saving ? 'Saving drafts…' : connected ? 'Application running' : 'Starting application…'}</span>
       <span>{mode === 'internal' ? 'Internal · ' + files.length + ' supplied files · ' + outputs.length + ' outputs' : 'Local · browser file operations'}</span>
     </footer>
+    {localPreferences.panel}
     {scope && mode === 'internal' && pick && !nativeRequest && <RepositoryFilePicker scope={scope} label="Additional repository inputs" multiple disabled={reading} errorMessage={error} onPick={addRepositoryFiles} onCancel={() => setPick(false)} />}
     {scope && mode === 'internal' && nativeRequest && !draftInput && <RepositoryFilePicker key={nativeRequest.id} scope={scope} label="Choose repository file for application"
       multiple={nativeRequest.multiple} hint={nativeRequest.accept ? 'Application requests: ' + nativeRequest.accept : undefined}
