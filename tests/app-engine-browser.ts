@@ -180,14 +180,113 @@ async function storageTest() {
   } finally { for (const scope of scopes) removeSandboxStorage(scope); }
 }
 
+async function indexedDBTest() {
+  const app: StorageScope = ['browser-idb-test', 'app-engine', 'fixture'];
+  const control: StorageScope = ['browser-idb-test', 'website-controls', 'fixture'];
+  const other: StorageScope = ['another-idb-user', 'app-engine', 'fixture'];
+  const scopes = [app, control, other];
+  const root = await navigator.storage.getDirectory();
+  const folder = await root.getDirectoryHandle('sandbox-idb-fixture', { create: true });
+  const handles = await Promise.all(Array.from({ length: 100 }, (_, i) => folder.getFileHandle('file-' + i + '.txt', { create: true })));
+  const writer = await handles[0].createWritable(); await writer.write('original'); await writer.close();
+  const browser = window as unknown as Record<string, unknown>;
+  const originalOpen = browser.showOpenFilePicker;
+  const originalDirectory = browser.showDirectoryPicker;
+  browser.showOpenFilePicker = async () => handles;
+  browser.showDirectoryPicker = async () => folder;
+  const helpers = [
+    'const request = r => new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});',
+    'const done = tx => new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});',
+    'function open(version){const r=indexedDB.open("settings",version);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains("prefs"))r.result.createObjectStore("prefs");if(!r.result.objectStoreNames.contains("items")){const s=r.result.createObjectStore("items",{keyPath:"id"});s.createIndex("byName","name")}};return request(r)}',
+  ].join('\n');
+  async function launch(scope: StorageScope, code: string, mode: 'local' | { input: 'local'; output: 'local' }) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads');
+    document.body.append(frame);
+    let session: ReturnType<typeof connectSandbox> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => finish(new Error('IndexedDB/filesystem fixture timed out')), 15000);
+        function finish(error?: Error) {
+          clearTimeout(timer); window.removeEventListener('message', receive);
+          if (error) reject(error); else resolve();
+        }
+        function receive(event: MessageEvent) {
+          if (event.source !== frame.contentWindow || event.data?.fixture !== 'idb') return;
+          finish(event.data.error ? new Error(event.data.error) : undefined);
+        }
+        window.addEventListener('message', receive);
+        const source = '<!doctype html><script>(async()=>{try{' + helpers + '\n' + code +
+          ';parent.postMessage({fixture:"idb"},"*")}catch(e){parent.postMessage({fixture:"idb",error:String(e)+" "+e.stack},"*")}})()</'+'script>';
+        session = connectSandbox(frame, source, mode, message => {
+          const value = message as { type?: string; message?: string };
+          if (value.type === 'bridge-error') finish(new Error(value.message));
+          if (value.type === 'app-log' && value.message) finish(new Error(value.message));
+        }, () => {}, () => [], scope, {
+          appName: 'Browser fixture', canRead: () => true, canWrite: () => true,
+          // Actual OS picker interaction is a manual acceptance test. CI supplies real origin-private handles.
+          show: picker => { if (picker) queueMicrotask(picker.choose); },
+        });
+      });
+    } finally { session?.close(); frame.remove(); }
+  }
+  const cleanup = async () => {
+    for (const scope of scopes) {
+      const name = storageKey(scope) + ':idb:settings';
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = () => resolve(); request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('Fixture database remained open'));
+      });
+      removeSandboxStorage(scope);
+    }
+  };
+  try {
+    await cleanup();
+    await launch(app, [
+      'const db=await open(1);if(!(db instanceof IDBDatabase)||db.name!=="settings"||db.objectStoreNames.length!==2)throw Error("schema");',
+      'const handles=await showOpenFilePicker({multiple:true});if(handles.length!==100||!(handles[0] instanceof FileSystemFileHandle))throw Error("file selection");',
+      'const folder=await showDirectoryPicker({mode:"readwrite"});if(folder.kind!=="directory")throw Error("folder");',
+      'const tx=db.transaction(["prefs","items"],"readwrite");const completed=done(tx);',
+      'const prefs=tx.objectStore("prefs");prefs.put({theme:"dark",nested:{handles},folder},"config");',
+      'const items=tx.objectStore("items");items.add({id:1,name:"a"});items.add({id:2,name:"b"});await completed;',
+      'const read=db.transaction("items");const rd=done(read);const list=await request(read.objectStore("items").index("byName").getAll(IDBKeyRange.bound("a","b")));if(list.length!==2)throw Error("index");await rd;',
+      'const cursorTx=db.transaction("items");const cd=done(cursorTx);const cursorReq=cursorTx.objectStore("items").openCursor();',
+      'const seen=[];await new Promise((resolve,reject)=>{cursorReq.onerror=()=>reject(cursorReq.error);cursorReq.onsuccess=()=>{const c=cursorReq.result;if(!c){resolve();return}seen.push(c.value.name);c.continue()}});await cd;if(seen.join(",")!=="a,b")throw Error("cursor");',
+      'db.close();',
+    ].join('\n'), {input:'local',output:'local'});
+    const updated = await handles[0].createWritable(); await updated.write('changed by parent'); await updated.close();
+    await launch(app, [
+      'const db=await open(1);const tx=db.transaction("prefs");const completed=done(tx);const config=await request(tx.objectStore("prefs").get("config"));await completed;',
+      'if(config.theme!=="dark"||config.nested.handles.length!==100||!(config.folder instanceof FileSystemDirectoryHandle))throw Error("stored handles");',
+      'const restored=await Promise.all(config.nested.handles.map(h=>h.getFile()));if(restored.length!==100||await restored[0].text()!=="changed by parent")throw Error("fresh contents");',
+      'let entries=0;for await(const [name,handle] of config.folder.entries())entries++;if(entries!==100)throw Error("directory restore");',
+      'const output=await config.folder.getFileHandle("file-0.txt");const writer=await output.createWritable();await writer.write("updated by sandbox");await writer.close();',
+      'const tx2=db.transaction("prefs","readwrite");const aborted=new Promise(resolve=>tx2.onabort=resolve);tx2.objectStore("prefs").put("not saved","abort");tx2.abort();await aborted;db.close();',
+      'const upgraded=await open(2);if(upgraded.version!==2)throw Error("version");const tx3=upgraded.transaction("prefs");const td=done(tx3);if(await request(tx3.objectStore("prefs").get("abort"))!==undefined)throw Error("abort persisted");await td;upgraded.close();',
+      'const names=await indexedDB.databases();if(names.length!==1||names[0].name!=="settings")throw Error("database scope");',
+    ].join('\n'), {input:'local',output:'local'});
+    check(await (await handles[0].getFile()).text() === 'updated by sandbox', 'local output not written');
+    await launch(control, 'const db=await open(1);const tx=db.transaction("prefs","readwrite");const completed=done(tx);tx.objectStore("prefs").put("control","config");await completed;db.close()', 'local');
+    await launch(control, 'const db=await open(1);const tx=db.transaction("prefs");const completed=done(tx);if(await request(tx.objectStore("prefs").get("config"))!=="control")throw Error("control reopen");await completed;db.close()', 'local');
+    await launch(other, 'if((await indexedDB.databases()).length!==0)throw Error("cross user database");const db=await open(1);const tx=db.transaction("prefs");const completed=done(tx);if(await request(tx.objectStore("prefs").get("config"))!==undefined)throw Error("cross user data");await completed;db.close()', 'local');
+  } finally {
+    browser.showOpenFilePicker = originalOpen;
+    browser.showDirectoryPicker = originalDirectory;
+    await cleanup();
+    await root.removeEntry('sandbox-idb-fixture', { recursive: true });
+  }
+}
+
 (async () => {
   try {
     await test(false);
     await test(true);
     await directoryTest();
     await storageTest();
+    await indexedDBTest();
     document.body.dataset.result = 'pass';
-    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input, nested output and transparent localStorage.';
+    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input, nested output and transparent localStorage, IndexedDB and 100 remembered filesystem handles.';
   } catch (error) {
     document.body.dataset.result = 'fail';
     document.getElementById('result')!.textContent = String(error);

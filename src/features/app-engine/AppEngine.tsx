@@ -10,6 +10,7 @@ import { AppTopbar } from './PreviewChrome';
 import type { NativeApp } from '../../../supabase/functions/_shared/native-app-contracts';
 import { nativeRequest, removePreferences } from './native-client';
 import { removeSandboxStorage } from '../website-controls/sandbox-storage';
+import { removeSandboxDatabases } from '../website-controls/sandbox-idb-host';
 import { workspaceError } from '../workspace/api';
 import '../website-controls/website-controls.css';
 import './app-engine.css';
@@ -149,7 +150,10 @@ function AppEngineRoutes({ member, userId, independent }: { member: boolean; use
     setApps(current => current?.filter(item => item.id !== app.id));
     removePreferences(userId, app.id);
     try { removeSandboxStorage([userId, 'app-engine', app.id]); } catch { /* Local browser storage may be unavailable. */ }
-    setNotice('Application deleted.');
+    try {
+      await removeSandboxDatabases([userId, 'app-engine', app.id]);
+      setNotice('Application deleted.');
+    } catch { setNotice('Application deleted. Close other running instances to finish local database cleanup.'); }
   }
   function save(app: NativeApp) {
     update(app);

@@ -13,6 +13,7 @@ import { prepareAppDocument } from './app-package';
 import { DraftDirectoryPicker, DraftFilePicker } from '../workspace/DraftExplorer';
 import { draftRequest, updateDraftFromOutput, writeDraftFile } from '../workspace/draftFiles';
 import { useDirectoryOutput } from './DirectoryOutput';
+import { useSandboxFilePicker } from '../website-controls/SandboxFilePicker';
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 
 type Destination = { scope: NativeScope; path: string };
@@ -124,6 +125,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
   const captured = outputs.filter(item => item.status !== 'saved');
   const navigationGate = useRunningAppNavigation(dirty || captured.length > 0 || saving);
   const directories = useDirectoryOutput(message => session.current?.send(message));
+  const localPicker = useSandboxFilePicker();
   useEffect(() => { writePreference(prefsKey, preferences); }, [preferences, prefsKey]);
 
   useEffect(() => {
@@ -176,7 +178,11 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
         } catch (failure) { const message = failure instanceof Error ? failure.message : String(failure); setError(message); log(message); }
       }, () => {
         clearTimeout(timeout); setLoading(false); setError(''); session.current?.send({ type: 'modes', ...modes() }); log('Application connected.');
-      }, () => [], [userId, 'app-engine', app.id]);
+      }, () => [], [userId, 'app-engine', app.id], {
+        appName: app.name, show: localPicker.show,
+        canRead: () => modes().input === 'local',
+        canWrite: () => independent && !member && modes().output === 'local',
+      });
     }).catch(failure => {
       if (signal.aborted) return;
       if (member && deniedAccess(failure)) { onDenied.current(); return; }
@@ -434,6 +440,7 @@ export function AppExecution({ app, back, member, userId, revoke, independent = 
     {draftDestination && <DraftDirectoryPicker label="Save outputs here"
       cancel={() => setDraftDestination(false)} choose={folder => void saveDrafts(folder)} />}
     {directories.panel}
+    {localPicker.panel}
     {destination && <NativePicker label="Choose draft destination" initial={destination.destination?.scope ?? preferences.outputScope}
       destination={destination.destination?.path ?? (preferences.destination ? preferences.destination + '/' + destination.name : destination.name)}
       onCancel={() => setOutputId(undefined)} onPick={([path], scope) => {

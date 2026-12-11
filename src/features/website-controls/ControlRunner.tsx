@@ -15,6 +15,7 @@ import { draftFolderAt, draftRequest, packDraft, updateDraftFromOutput, writeDra
 import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesystem';
 import { acceptsType, unpackFile } from '../app-engine/native-client';
 import { useAuth } from '../../core/auth/AuthProvider';
+import { useSandboxFilePicker } from './SandboxFilePicker';
 
 type Output = GeneratedOutput & { id: string; sourceId?: string; status?: 'saved' | string };
 
@@ -54,6 +55,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
   currentBuffers.current = buffers;
   const { control, source, commit } = run;
   const userId = useAuth().session?.user.id ?? '';
+  const localPicker = useSandboxFilePicker();
 
   useLayoutEffect(() => {
     const iframe = frame.current!;
@@ -90,7 +92,11 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
           setError(cause instanceof Error ? cause.message : 'The application sent invalid output.');
         }
     }, () => setConnected(true), () => modeRef.current === 'internal' ? currentFiles.current : [],
-      [userId, 'website-controls', control.id]);
+      [userId, 'website-controls', control.id], {
+        appName: control.name, show: localPicker.show,
+        canRead: () => modeRef.current === 'local',
+        canWrite: () => !!scope && !!independent && modeRef.current === 'local',
+      });
     return () => {
       operations.abort();
       port.current?.close();
@@ -320,6 +326,7 @@ export function ControlRunner({ run, scope, inputs, close, submissionId, realTas
       </>}
     </div>
     {error && <p className="website-window-error" role="alert">{error}</p>}
+    {localPicker.panel}
     <div className="website-window-body">
       <iframe ref={frame} title={control.name} referrerPolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads" />
       {mode === 'internal' && panelOpen && <aside className="website-outputs" aria-label="Generated outputs">
