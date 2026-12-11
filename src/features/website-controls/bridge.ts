@@ -17,7 +17,6 @@ function bootstrap(nonce: string, mode: SandboxMode) {
   let nextRequest = 0;
   const pending = new Map<number, HTMLInputElement>();
   const directoryRequests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-  const preferenceRequests = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
   const blobUrls = new Map<string, Blob>();
   const nativeObjectURL = URL.createObjectURL;
   const nativeRevokeURL = URL.revokeObjectURL;
@@ -172,41 +171,8 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     if (!pick(this)) nativeShowPicker.call(this);
   };
 
-  // Preferences are available in both execution modes, independent of the repository bridge.
-  async function preference(operation: string, data: object = {}) {
-    await ready;
-    return new Promise<any>((resolve, reject) => {
-      const id = ++nextRequest;
-      preferenceRequests.set(id, { resolve, reject });
-      try { port.postMessage({ type: 'local-preference', operation, id, ...data }); }
-      catch (error) { preferenceRequests.delete(id); reject(error); }
-    });
-  }
-  window.addEventListener('pagehide', () => {
-    for (const request of preferenceRequests.values()) request.reject(new DOMException('Application closed.', 'AbortError'));
-    preferenceRequests.clear();
-  });
   Object.defineProperty(window, 'LuxrajCMS', { value: Object.freeze({
     ready,
-    preferences: Object.freeze({
-      getItem: (key: string) => preference('getItem', { key }),
-      setItem: (key: string, value: unknown) => preference('setItem', { key, value }),
-      removeItem: (key: string) => preference('removeItem', { key }),
-      getAll: () => preference('getAll'),
-      has: (key: string) => preference('has', { key }),
-      clear: () => preference('clear'),
-    }),
-    localFiles: Object.freeze({
-      selectFiles: (key: string, options: { multiple?: boolean } = {}) => preference('selectFiles', { key, multiple: options.multiple !== false }),
-      selectDirectory: (key: string, options: { mode?: 'read' | 'readwrite' } = {}) => preference('selectDirectory', { key, mode: options.mode ?? 'read' }),
-      restore: (key: string) => preference('restore', { key }),
-      readDirectory: (key: string, options: { extensions?: string[] } = {}) => preference('readDirectory', { key, extensions: options.extensions }),
-      reconnect: (key: string) => preference('reconnect', { key }),
-      forget: (key: string) => preference('forget', { key }),
-      forgetAll: () => preference('forgetAll'),
-      writeFile: (key: string, path: string[], data: Blob | string | ArrayBuffer) =>
-        preference('writeFile', { key, path, data: data instanceof Blob ? data : new Blob([data]) }),
-    }),
     async getFiles() { await ready; return inputMode() ? [...files] : []; },
     onFiles(listener: (current: File[]) => void) {
       listeners.add(listener);
@@ -230,14 +196,6 @@ function bootstrap(nonce: string, mode: SandboxMode) {
     port = event.ports[0];
     port.onmessage = event => {
       const message = event.data;
-      if (message?.type === 'local-preference-result') {
-        const request = preferenceRequests.get(message.id);
-        if (!request) return;
-        preferenceRequests.delete(message.id);
-        if (message.error) request.reject(new DOMException(String(message.error), message.name ?? 'OperationError'));
-        else request.resolve(message.value);
-        return;
-      }
       if (!appEngine && message?.type === 'mode' && (message.mode === 'local' || message.mode === 'internal')) {
         mode = message.mode;
         pending.clear();

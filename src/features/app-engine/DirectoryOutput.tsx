@@ -4,9 +4,14 @@ import type { DraftFile } from '../../../supabase/functions/_shared/draft-filesy
 import { DraftDirectoryPicker } from '../workspace/DraftExplorer';
 import { draftFolderAt, draftRequest, packDraft, writeDraftFile } from '../workspace/draftFiles';
 import { workspaceError } from '../workspace/api';
-import { writeLocalDirectory } from '../local-preferences/local-files';
-import type { LocalDirectory } from '../local-preferences/store';
 
+type LocalDirectory = {
+  name: string;
+  getDirectoryHandle(name: string, options: { create: boolean }): Promise<LocalDirectory>;
+  getFileHandle(name: string, options: { create: boolean }): Promise<{
+    createWritable(): Promise<{ write(blob: Blob): Promise<void>; close(): Promise<void>; abort(): Promise<void> }>;
+  }>;
+};
 type Root = { kind: 'draft'; id: string | null; written: Map<string, DraftFile> } | { kind: 'local'; handle: LocalDirectory };
 type Picker = { id: number; mode: 'draft' | 'local' };
 
@@ -26,7 +31,7 @@ export function useDirectoryOutput(send: (data: unknown) => void) {
     reply(active.id, { root: active.id, name: root.kind === 'local' ? root.handle.name : 'Draft output' });
   }
   async function local(active: Picker) {
-    const browser = window as unknown as { showDirectoryPicker?(options: { mode: 'readwrite' }): Promise<LocalDirectory> };
+    const browser = window as Window & { showDirectoryPicker?(options: { mode: 'readwrite' }): Promise<LocalDirectory> };
     if (!browser.showDirectoryPicker) {
       request.current = null;
       setPicker(null);
@@ -86,13 +91,16 @@ export function useDirectoryOutput(send: (data: unknown) => void) {
           root.written.set(key, result);
         }
       } else {
-        if (directory) {
-          let target = root.handle;
-          for (const name of path) {
-            signal.throwIfAborted();
-            target = await target.getDirectoryHandle(name, { create: data.create === true });
-          }
-        } else await writeLocalDirectory(root.handle, path, blob as Blob, signal);
+        let target = root.handle;
+        for (const name of directory ? path : path.slice(0, -1)) {
+          target = await target.getDirectoryHandle(name, { create: !directory || data.create === true });
+        }
+        if (!directory) {
+          const file = await target.getFileHandle(path.at(-1)!, { create: true });
+          const writer = await file.createWritable();
+          try { await writer.write(blob as Blob); await writer.close(); }
+          catch (error) { await writer.abort().catch(() => undefined); throw error; }
+        }
       }
       reply(id);
     })().catch(error => reply(id, null, workspaceError(error)));

@@ -1,5 +1,3 @@
-import { createPreferenceSession } from '../src/features/local-preferences/session';
-import { preferenceStore, type PreferenceScope, type LocalFile } from '../src/features/local-preferences/store';
 import { prepareAppDocument } from '../src/features/app-engine/app-package';
 import { connectSandbox } from '../src/features/website-controls/bridge';
 import { encodeBytes } from '../supabase/functions/_shared/file-bytes';
@@ -122,72 +120,13 @@ async function directoryTest() {
   } finally { session?.close(); frame.remove(); }
 }
 
-async function preferenceTest() {
-  const app: PreferenceScope = ['browser-test', 'app-engine', 'fixture'];
-  const control: PreferenceScope = ['browser-test', 'website-controls', 'fixture'];
-  const other: PreferenceScope = ['another-user', 'app-engine', 'fixture'];
-  for (const scope of [app, control, other]) await preferenceStore(scope).reset();
-  async function launch(scope: PreferenceScope, code: string, legacy = false) {
-    const frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads');
-    document.body.append(frame);
-    const controller = new AbortController();
-    let session: ReturnType<typeof connectSandbox> | undefined;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Preference browser fixture timed out')), 8000);
-        const service = createPreferenceSession(scope, 'Fixture', controller.signal, message => session?.send(message),
-          () => {}, { canWrite: () => false });
-        const source = '<!doctype html><script>(async()=>{try{' + code +
-          '; const a=document.createElement("a"); a.download="ok.txt"; a.href=URL.createObjectURL(new Blob(["ok"])); a.click();' +
-          '}catch(e){const a=document.createElement("a");a.download="fail.txt";a.href=URL.createObjectURL(new Blob([String(e)]));a.click();}})()<\/script>';
-        session = connectSandbox(frame, source, legacy ? 'internal' : { input: 'local', output: 'draft' }, async message => {
-          if (service.receive(message)) return;
-          const data = message as {type?: string; output?: {name: string; data: Blob}};
-          if (data.type === 'download') {
-            clearTimeout(timer);
-            if (data.output?.name === 'ok.txt') resolve();
-            else reject(new Error(await data.output?.data.text()));
-          }
-        }, () => {});
-      });
-    } finally { controller.abort(); session?.close(); frame.remove(); }
-  }
-  try {
-    await launch(app, 'await LuxrajCMS.preferences.setItem("settings", {theme:"dark", count:100, enabled:true}); await LuxrajCMS.preferences.setItem("tab","files")');
-    await launch(app, 'const p=await LuxrajCMS.preferences.getItem("settings"); if(p.theme!=="dark"||p.count!==100||!p.enabled) throw Error("restore"); if(!await LuxrajCMS.preferences.has("tab")) throw Error("missing tab"); await LuxrajCMS.preferences.removeItem("tab"); if(await LuxrajCMS.preferences.has("tab")) throw Error("remove")');
-    await launch(control, 'if(await LuxrajCMS.preferences.has("settings")) throw Error("cross module"); await LuxrajCMS.preferences.setItem("settings",{theme:"light"})', true);
-    await launch(control, 'const p=await LuxrajCMS.preferences.getAll(); if(p.settings.theme!=="light") throw Error("control restore"); await LuxrajCMS.preferences.clear(); if(await LuxrajCMS.preferences.has("settings")) throw Error("clear")', true);
-    await launch(other, 'if(await LuxrajCMS.preferences.has("settings")) throw Error("cross user")');
-    check((await preferenceStore(app).get('settings') as {theme: string}).theme === 'dark', 'cleared another scope');
-    // Real browser structured-clone support for FileSystemHandle (OPFS avoids OS picker in CI).
-    const root = await navigator.storage.getDirectory();
-    const handle = await root.getFileHandle('luxraj-preference-fixture.txt', { create: true });
-    const writer = await handle.createWritable();
-    await writer.write('first'); await writer.close();
-    await preferenceStore(app).saveSelection('input', { kind: 'files', access: 'read', handles: [handle as unknown as LocalFile] });
-    const updated = await handle.createWritable(); await updated.write('updated'); await updated.close();
-    const remembered = await preferenceStore(app).selection('input');
-    check(remembered?.handles[0].kind === 'file', 'handle not restored');
-    check(await (await (remembered!.handles[0] as LocalFile).getFile()).text() === 'updated', 'stale file');
-    await preferenceStore(app).clear();
-    check(!!await preferenceStore(app).selection('input'), 'clearing settings removed handles');
-    await preferenceStore(app).forget('input');
-    check(!await preferenceStore(app).selection('input'), 'forget failed');
-    await root.removeEntry('luxraj-preference-fixture.txt');
-  } finally {
-    for (const scope of [app, control, other]) await preferenceStore(scope).reset();
-  }
-}
-
 (async () => {
   try {
     await test(false);
     await test(true);
     await directoryTest();
-    await preferenceTest();
     document.body.dataset.result = 'pass';
-    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input, nested output and isolated persistent preferences.';
+    document.getElementById('result')!.textContent = 'PASS: monolithic and modular application execution, file bridge, directory input and nested output.';
   } catch (error) {
     document.body.dataset.result = 'fail';
     document.getElementById('result')!.textContent = String(error);
