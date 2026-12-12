@@ -27,6 +27,10 @@ const modeOf = (value: unknown): Permission => value === 'readwrite' ? 'readwrit
 export function openSandboxFiles(nonce: string, appName: string, send: (message: unknown) => void, policy: FilePolicy) {
   const handles = new Map<string, NativeHandle>();
   const tokens = new WeakMap<object, string>();
+  // Native handle objects may be newly allocated for the same filesystem entry.
+  const entryIds = new Map<string, Set<string>>();
+  let referenceTail: Promise<unknown> = Promise.resolve();
+  const entryKey = (handle: NativeHandle) => JSON.stringify([handle.kind, handle.name]);
   const writers = new Map<string, { writer: NativeWriter; handle: NativeHandle; position: number; size: number; busy: boolean }>();
   let closed = false;
   let picker: BrowserPicker | null = null;
@@ -44,8 +48,38 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
     if (!id) {
       if (handles.size >= maxHandles) throw error('File reference limit exceeded.', 'QuotaExceededError');
       id = crypto.randomUUID(); handles.set(id, handle); tokens.set(handle, id);
+      const key = entryKey(handle);
+      let ids = entryIds.get(key);
+      if (!ids) { ids = new Set(); entryIds.set(key, ids); }
+      ids.add(id);
     }
     return { __luxrajHandle: nonce, id, kind: handle.kind, name: handle.name };
+  }
+  // Only a native identity check can establish that two handles refer to the
+  // same entry. Names are just a lookup optimization, never an access grant.
+  // Serialize reference registration so concurrent traversals cannot allocate
+  // duplicate tokens before their asynchronous identity checks finish.
+  function describeEntry(handle: NativeHandle) {
+    const task = referenceTail.then(async () => {
+      check();
+      if (tokens.has(handle)) return descriptor(handle);
+      const ids = entryIds.get(entryKey(handle));
+      if (ids) for (const id of ids) {
+        const candidate = handles.get(id);
+        if (!candidate) continue;
+        let same = false;
+        try { same = await handle.isSameEntry(candidate); }
+        catch { /* Never infer identity from a failed native check. */ }
+        check();
+        if (same) {
+          tokens.set(handle, id);
+          return descriptor(handle);
+        }
+      }
+      return descriptor(handle);
+    });
+    referenceTail = task.catch(() => {});
+    return task;
   }
   function get(id: unknown) {
     const handle = typeof id === 'string' ? handles.get(id) : undefined;
@@ -142,9 +176,11 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
       access(mode);
       if (Array.isArray(chosen)) {
         if (chosen.length > maxHandles) throw error('Too many selected files.', 'QuotaExceededError');
-        return chosen.map(descriptor);
+        const result = [];
+        for (const handle of chosen) result.push(await describeEntry(handle));
+        return result;
       }
-      return descriptor(chosen);
+      return describeEntry(chosen);
     }
     if (['writerWrite','writerSeek','writerTruncate','writerClose','writerAbort'].includes(data.operation)) {
       const id = data.writer as string;
@@ -227,7 +263,7 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
       await permitted(handle, data.create ? 'readwrite' : 'read');
       const next = data.operation === 'getDirectoryHandle' ? await directory.getDirectoryHandle(data.name, { create: data.create === true }) :
         await directory.getFileHandle(data.name, { create: data.create === true });
-      return descriptor(next as NativeHandle);
+      return describeEntry(next as NativeHandle);
     }
     if (data.operation === 'entries') {
       await permitted(handle, 'read');
@@ -235,7 +271,7 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
       for await (const child of directory.values()) {
         check(); if (!validSegment(child.name)) continue;
         if (result.length >= maxHandles) throw error('Directory entry limit exceeded.', 'QuotaExceededError');
-        result.push([child.name, descriptor(child)]);
+        result.push([child.name, await describeEntry(child)]);
       }
       return result;
     }
@@ -265,7 +301,7 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
       closed = true;
       picker?.cancel(); picker = null;
       for (const { writer } of writers.values()) void writer.abort().catch(() => {});
-      writers.clear(); handles.clear();
+      writers.clear(); handles.clear(); entryIds.clear();
     },
   };
 }

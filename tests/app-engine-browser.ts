@@ -261,6 +261,7 @@ async function indexedDBTest() {
       'if(config.theme!=="dark"||config.nested.handles.length!==100||!(config.folder instanceof FileSystemDirectoryHandle))throw Error("stored handles");',
       'const restored=await Promise.all(config.nested.handles.map(h=>h.getFile()));if(restored.length!==100||await restored[0].text()!=="changed by parent")throw Error("fresh contents");',
       'let entries=0;for await(const [name,handle] of config.folder.entries())entries++;if(entries!==100)throw Error("directory restore");',
+      'for(let round=0;round<3;round++){let count=0;for await(const [name,handle] of config.folder.entries()){const again=await config.folder.getFileHandle(name);if(again!==handle||!await again.isSameEntry(handle))throw Error("native entry reference reuse");count++}if(count!==100)throw Error("repeat scan")}',
       'const output=await config.folder.getFileHandle("file-0.txt");const writer=await output.createWritable();await writer.write("updated by sandbox");await writer.close();',
       'const tx2=db.transaction("prefs","readwrite");const aborted=new Promise(resolve=>tx2.onabort=resolve);tx2.objectStore("prefs").put("not saved","abort");tx2.abort();await aborted;db.close();',
       'const upgraded=await open(2);if(upgraded.version!==2)throw Error("version");const tx3=upgraded.transaction("prefs");const td=done(tx3);if(await request(tx3.objectStore("prefs").get("abort"))!==undefined)throw Error("abort persisted");await td;upgraded.close();',
