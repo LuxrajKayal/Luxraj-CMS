@@ -289,8 +289,8 @@ export function openSandboxFiles(nonce: string, appName: string, send: (message:
       if (closed || !Number.isSafeInteger(data.id) || data.id < 1) return true;
       const reply = (value?: unknown, failure?: unknown) => {
         if (!closed) send({ type: 'sandbox-fs-result', id: data.id, value,
-          ...(failure === undefined ? {} : { error: { name: failure instanceof Error ? failure.name : 'UnknownError',
-            message: failure instanceof Error ? failure.message : String(failure) } }) });
+          ...(failure === undefined ? {} : { error: { name: failure instanceof Error || failure instanceof DOMException ? failure.name : 'UnknownError',
+            message: failure instanceof Error || failure instanceof DOMException ? failure.message : String(failure) } }) });
       };
       if (pending >= 256) { reply(undefined, error('Too many local file operations.', 'QuotaExceededError')); return true; }
       pending++;
